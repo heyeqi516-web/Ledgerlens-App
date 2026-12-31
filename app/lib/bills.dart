@@ -2655,7 +2655,7 @@ extension _BillEditing on _OverviewState {
                   ),
                 ),
               ],
-              title: existing ? '编辑周期账单' : '新增周期账单',
+              title: existing ? '编辑周期账单' : income ? '新增周期收入' : '新增周期账单',
               tint: color,
               gutter: 12,
             );

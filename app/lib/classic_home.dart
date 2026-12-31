@@ -382,16 +382,6 @@ extension _ClassicOverview on _OverviewState {
                   ),
           ),
         ActionIcon(
-          Icons.event_repeat_rounded,
-          '周期账单',
-          plansPage,
-          key: const Key('home-recurring'),
-          raised: true,
-          fill: surface,
-          size: 21,
-        ),
-        const SizedBox(width: 5),
-        ActionIcon(
           Icons.smart_toy_outlined,
           '问助手',
           assistantPage,

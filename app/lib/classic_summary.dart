@@ -272,6 +272,17 @@ extension _ClassicSummary on _OverviewState {
       else
         for (final item in book.all.where((e) => e.counts).take(5))
           voucher(item, page: 0),
+      const SizedBox(height: 20),
+      group('周期账单', '管理', plansPage),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: _Button(
+          '添加订阅或周期收入',
+          servicePicker,
+          fill: true,
+          icon: Icons.event_repeat_rounded,
+        ),
+      ),
       if (todayBills.isNotEmpty) ...[
         const SizedBox(height: 22),
         group('待扣账单', '${todayBills.length} 个', plansPage),
