@@ -357,7 +357,7 @@ class _LedgerState extends State<Ledger> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     key: ValueKey(modern),
-    title: _studioBuild ? 'Ledger G' : 'Ledger',
+    title: _studioBuild ? 'Ledger G' : 'Ledgerlens',
     builder: (_, child) => _Design(
       classic,
       modern,

@@ -1,6 +1,25 @@
 part of 'main.dart';
 
 extension _Plans on _OverviewState {
+  Widget recurringSummary() {
+    final rows = book.recurringDebits;
+    final totals = <String, int>{};
+    for (final e in rows) {
+      totals[e.unit] = (totals[e.unit] ?? 0) + e.raw;
+    }
+    return _BillBlock([
+      _BillLine('未来 30 天预计扣款', '${rows.length} 笔'),
+      for (final item in totals.entries)
+        _BillLine(item.key, visibleCash(item.value, item.key)),
+      for (final e in rows.take(3))
+        _BillLine(
+          e.day == 0 ? '今天' : shortDate(dateAt(e.day)),
+          hidden ? '••••' : '${e.title}  ${visibleCash(e.raw, e.unit)}',
+        ),
+    ]);
+  }
+
+
   String get sourceAccount =>
       account ??
       book.usable
@@ -226,6 +245,8 @@ extension _Plans on _OverviewState {
                 fill: true,
                 icon: Icons.add_rounded,
               ),
+              const SizedBox(height: 12),
+              recurringSummary(),
               const SizedBox(height: 12),
               _Section([
                 _Option(

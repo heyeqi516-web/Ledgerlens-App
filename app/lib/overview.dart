@@ -1360,6 +1360,16 @@ class _OverviewState extends State<Overview>
             size: 21,
           ),
         ActionIcon(
+          Icons.event_repeat_rounded,
+          '周期账单',
+          plansPage,
+          key: const Key('home-recurring'),
+          raised: true,
+          fill: context.surface.withValues(alpha: .87),
+          size: 21,
+        ),
+        const SizedBox(width: 5),
+        ActionIcon(
           dockStyle == 0 ? Icons.search_rounded : Icons.add_rounded,
           dockStyle == 0 ? '搜索' : '记一笔',
           dockStyle == 0 ? searchPage : () => edit(),

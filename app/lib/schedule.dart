@@ -36,6 +36,11 @@ class CashOutlook {
 }
 
 extension Schedule on LedgerBook {
+  // Include today and the next 29 calendar days. Never mutate the book.
+  Entries get recurringDebits => upcoming(0, 29)
+      .where((e) => e.intent == Flow.expense && e.settlementId == null)
+      .toList();
+
   CashOutlook outlook(int end) {
     final until = end.clamp(0, lastDay);
     final ordered = upcoming(firstDay, until);

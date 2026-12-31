@@ -30,11 +30,10 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.sierror.ledger"
+        applicationId = "com.ledgerlens.app"
         // Production is independently installable beside the pre-1.0
         // debug-signed previews. Never share the production ID with a probe.
-        if (useDistributionKey) applicationIdSuffix = ".stable"
-        else if (studioEdition) applicationIdSuffix = ".g"
+        if (studioEdition) applicationIdSuffix = ".g"
         if (probe) applicationIdSuffix = ".probe"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion

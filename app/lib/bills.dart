@@ -839,6 +839,8 @@ extension _BillRoutes on _OverviewState {
           final enabled = _billingEnabled;
           return _BillPage(
             [
+              recurringSummary(),
+              const SizedBox(height: 12),
               _BillBlock([
                 Padding(
                   padding: const EdgeInsets.fromLTRB(1, 16, 0, 10),
