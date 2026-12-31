@@ -771,7 +771,7 @@ extension _BillRoutes on _OverviewState {
           Widget item(Entry e, String group) {
             final sub = group == '已暂停' || group == '已结束'
                 ? '${_cycle(e.repeat, e.everyDays)} · $group'
-                : '${_cycle(e.repeat, e.everyDays)}  ·  ${_shortDay(e.day)}（${_when(e.day)}）';
+                : '${_cycle(e.repeat, e.everyDays)}  ·  下次 ${_shortDay(e.day)}（${_when(e.day)}）';
             return GestureDetector(
               key: Key('bill-row-${e.id}'),
               behavior: HitTestBehavior.opaque,
@@ -839,8 +839,6 @@ extension _BillRoutes on _OverviewState {
           final enabled = _billingEnabled;
           return _BillPage(
             [
-              recurringSummary(),
-              const SizedBox(height: 12),
               _BillBlock([
                 Padding(
                   padding: const EdgeInsets.fromLTRB(1, 16, 0, 10),
@@ -905,7 +903,18 @@ extension _BillRoutes on _OverviewState {
               if (book.plans.values.every((p) => p.settlementId != null))
                 Padding(
                   padding: const EdgeInsets.only(top: 29),
-                  child: emptyMessage('还没有周期账单'),
+                  child: Column(
+                    children: [
+                      emptyMessage('还没有周期账单'),
+                      _Button(
+                        '添加周期账单',
+                        () => run(servicePicker),
+                        primary: true,
+                        fill: true,
+                        icon: Icons.add_rounded,
+                      ),
+                    ],
+                  ),
                 ),
               for (final (heading, list) in [
                 ('在扣', active),
@@ -923,6 +932,10 @@ extension _BillRoutes on _OverviewState {
                   ),
                 ],
               const SizedBox(height: 18),
+              if (active.isNotEmpty) ...[
+                recurringSummary(),
+                const SizedBox(height: 18),
+              ],
               _BillBlock([
                 _BillLine('账单提醒', reminderLabel, tap: () => run(reminderPage)),
                 if (enabled && !book.demo)
