@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
-import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/main.dart' show paymentWorker;
 import 'recovery_test.dart' show isolated, personal;
