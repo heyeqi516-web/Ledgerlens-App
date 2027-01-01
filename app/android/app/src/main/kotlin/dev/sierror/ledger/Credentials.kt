@@ -28,7 +28,7 @@ internal class Credentials(context: Context) {
     }
     private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
     fun access(scope: String, operation: String, value: String?): Any? {
-        require(scope == "coingecko" || (scope.startsWith("chat:https://") && scope.length <= 400))
+        require(scope == "privateUpdates" || scope == "coingecko" || (scope.startsWith("chat:https://") && scope.length <= 400))
         if (operation == "exists") return saved.contains(scope)
         if (operation == "remove") return saved.edit().remove(scope).commit()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

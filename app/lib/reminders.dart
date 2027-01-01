@@ -202,6 +202,13 @@ extension _Reminders on _OverviewState {
       'minute': reminderMinute,
       'anchor': dates.anchor,
       'days': dates.encoded,
+      'targets': [
+        if (active)
+          for (final p in book.plans.values.where((e) => e.remind && !e.paused))
+            for (final e in book.occurrences(p, dayOffset(clock) + p.reminderLead - 1,
+                dayOffset(clock) + p.reminderLead + 45))
+              '${BillReminderDates.ordinal(dateAt(e.day - p.reminderLead))}|${e.occurrenceKey}',
+      ],
     });
   }
 

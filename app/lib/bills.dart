@@ -274,7 +274,7 @@ class _BillLine extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(
           children: [
-            Text(label, style: type(14.5, color: context.secondary)),
+            Flexible(child: Text(label, style: type(14.5, color: context.secondary))),
             const SizedBox(width: 9),
             Expanded(
               child: Align(
@@ -1937,6 +1937,7 @@ extension _BillEditing on _OverviewState {
     Repeat cycle = Repeat.monthly,
   }) async {
     final existing = original != null;
+    String? selectedMark;
     String title = original?.title ?? service;
     final aliasBreak = title.indexOf(' · ');
     String alias = aliasBreak < 0 ? '' : title.substring(aliasBreak + 3);
@@ -2168,10 +2169,17 @@ extension _BillEditing on _OverviewState {
               final enable = book.options['postDue'] == null && _billingEnabled;
               try {
                 change(() {
-                  if (existing) {
-                    book.replace(original, p);
-                  } else {
-                    book.add(p);
+                  final prior = book.titleMarks[p.title];
+                  if (selectedMark != null) book.setTitleMark(p.title, selectedMark!);
+                  try {
+                    if (existing) {
+                      book.replace(original, p);
+                    } else {
+                      book.add(p);
+                    }
+                  } catch (_) {
+                    if (selectedMark != null) book.setTitleMark(p.title, prior ?? '');
+                    rethrow;
                   }
                   if (enable) {
                     book.options['postDue'] = true;
@@ -2538,6 +2546,19 @@ extension _BillEditing on _OverviewState {
                           update(() {});
                         },
                       ),
+                    _BillLine(
+                      '订阅图标',
+                      selectedMark == null ? '选择图标' : '已选择 · 点击更换',
+                      icon: selectedMark == null
+                          ? titleMark(book, original?.title ?? title, 24)
+                          : Image.memory(base64Decode(selectedMark!), width: 24, height: 24),
+                      tap: () async {
+                        final mark = await getMark(query: title.trim());
+                        if (ctx.mounted && mark != null && mark.isNotEmpty) {
+                          redraw(() => selectedMark = mark);
+                        }
+                      },
+                    ),
                     _BillOptions('分类', [
                       if (income)
                         for (final cat in options)

@@ -70,7 +70,11 @@ extension _Archive on _OverviewState {
       }
       final posted = book.postDue(start: start, clock: n);
       if (posted > 0) {
-        unawaited(persist());
+        unawaited(persist().then((ok) async {
+          if (ok && mounted && !book.demo) {
+            await device.invokeMethod<void>('postedNotice', posted).catchError((Object _) {});
+          }
+        }));
         if (mounted) change(() {});
       }
     }

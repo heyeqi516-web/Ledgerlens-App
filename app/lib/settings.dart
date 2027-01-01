@@ -167,6 +167,11 @@ extension _ClassicSettings on _OverviewState {
           value: '${book.templates.length} 个',
         ),
         _ServiceRow(
+          'Ledgerlens 自动更新',
+          () => device.invokeMethod<void>('updateSettings'),
+          icon: LucideIcons.repeat,
+        ),
+        _ServiceRow(
           '支付通知记账',
           open(paymentPage),
           icon: LucideIcons.bell_ring,

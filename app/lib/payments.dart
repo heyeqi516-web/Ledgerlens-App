@@ -91,7 +91,10 @@ extension _PaymentActions on _OverviewState {
         if (!await _saveReceipts(original, scope, consumed)) return;
       }
       if (!mounted || !identical(book, original)) return;
-      if (added > 0) state.message = '已记入 $added 笔';
+      if (added > 0) {
+        state.message = '已记入 $added 笔';
+        unawaited(device.invokeMethod<void>('postedNotice', added).catchError((Object _) {}));
+      }
       if (!state.open &&
           !hidden &&
           !force &&

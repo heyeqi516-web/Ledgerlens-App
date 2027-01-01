@@ -39,7 +39,8 @@ class MainActivity : FlutterActivity() {
         "dev.sierror.ledger.HOME" -> "home"
         "dev.sierror.ledger.ADD" -> "add"
         "dev.sierror.ledger.REPORT" -> "report"
-        "dev.sierror.ledger.PLANS" -> "plans"
+        "dev.sierror.ledger.PLANS" -> data?.getStringExtra("billKey")?.let { "bill:$it" } ?: "plans"
+        "com.ledgerlens.app.LEDGER" -> "ledger"
         else -> null
     }
     override fun onNewIntent(intent: Intent) {
@@ -81,6 +82,9 @@ class MainActivity : FlutterActivity() {
         PaymentBuffer.changed = { channel.invokeMethod("paymentAvailable",null) }
         channel.setMethodCallHandler { call, reply ->
             when (call.method) {
+                "autoUpdate" -> { PrivateUpdates.check(this, false); reply.success(null) }
+                "updateSettings" -> { PrivateUpdates.settings(this); reply.success(null) }
+                "postedNotice" -> { BillAlarms.posted(this, call.arguments as Int); reply.success(null) }
                 "paymentSettings" -> reply.success(PaymentBuffer.settings(this))
                 "paymentRead" -> reply.success(PaymentBuffer.read(this,call.arguments as String))
                 "paymentConfig" -> {

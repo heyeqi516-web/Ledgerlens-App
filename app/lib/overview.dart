@@ -49,7 +49,8 @@ class _OverviewState extends State<Overview>
   Future<void> externalAction() async {
     if (!mounted || widget.library == null) return;
     final next = await device.invokeMethod<String>('consumeRoute');
-    if (!mounted || !const {'home', 'add', 'plans', 'report'}.contains(next)) {
+    if (!mounted || next == null ||
+        (!next.startsWith('bill:') && !const {'home', 'add', 'plans', 'report', 'ledger'}.contains(next))) {
       return;
     }
     // Only discard read-only navigation. An unnamed form, confirmation or
@@ -90,6 +91,19 @@ class _OverviewState extends State<Overview>
       });
     } else if (next == 'add') {
       await edit(date: 0);
+    } else if (next == 'ledger') {
+      navigate(1);
+    } else if (next.startsWith('bill:')) {
+      final key = next.substring(5);
+      final split = key.lastIndexOf('@');
+      final plan = split > 0 ? book.plans[key.substring(0, split)] : null;
+      final due = split > 0 ? parseDate(key.substring(split + 1)) : null;
+      final row = plan == null || due == null ? null : book.occurrences(plan, due, due).firstOrNull;
+      if (row == null || row.occurrenceKey != key) {
+        await plansPage();
+      } else {
+        await plannedDetail(row);
+      }
     } else if (next == 'plans') {
       await plansPage();
     } else if (next == 'report') {
@@ -454,6 +468,7 @@ class _OverviewState extends State<Overview>
         syncPlatform();
         unawaited(refreshPayments());
         unawaited(externalAction());
+        unawaited(device.invokeMethod<void>('autoUpdate').catchError((Object _) {}));
         unawaited(brandStore?.start());
       });
       unawaited(refreshOnline());

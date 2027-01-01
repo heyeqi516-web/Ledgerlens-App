@@ -40,7 +40,9 @@ internal class Reminders(private val screen: Activity) {
                 val active = call.argument<Boolean>("enabled") == true
                 val anchor = call.argument<Int>("anchor") ?: 0
                 val days = call.argument<String>("days").orEmpty()
+                val targets = call.argument<List<String>>("targets").orEmpty().toSet()
                 onWorker(reply) {
+                    BillAlarms.syncTargets(app, targets)
                     BillAlarms.schedule(app, BillDays(active, minute, anchor, days))
                 }
             }
@@ -129,7 +131,7 @@ internal class Reminders(private val screen: Activity) {
 }
 
 /** Civil days, not UTC alarm instants. Rebuild the wall clock after zone edits. */
-private data class BillDays(
+internal data class BillDays(
     val enabled: Boolean,
     val minute: Int,
     val anchor: Int,
@@ -145,7 +147,7 @@ private data class BillDays(
     )
 }
 
-private object BillAlarms {
+internal object BillAlarms {
     const val CHANNEL = "ledger.bill.reminders"
     const val ACTION = "dev.sierror.ledger.BILL_ALARM"
     private const val PLAN_ACTION = "dev.sierror.ledger.PLANS"
@@ -196,7 +198,26 @@ private object BillAlarms {
 
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
-    private fun notify(context: Context, test: Boolean, body: String): Boolean {
+    private fun Notification.Builder.setTimeoutAfterCompat(ms: Long): Notification.Builder {
+        if (Build.VERSION.SDK_INT >= 26) setTimeoutAfter(ms)
+        return this
+    }
+
+    fun syncTargets(context: Context, targets: Set<String>) {
+        val prefs = preferences(context)
+        val old = prefs.getStringSet("targets", emptySet()).orEmpty()
+        for (removed in old - targets) {
+            getManager(context).cancel(removed.substringAfter('|'), ALARM_ID)
+        }
+        prefs.edit().putStringSet("targets", targets).apply()
+    }
+
+    fun posted(context: Context, count: Int) {
+        if (count > 0) notify(context, false, "已自动记入 ${count} 笔，点击查看流水", posted = true)
+    }
+
+    private fun notify(context: Context, test: Boolean, body: String,
+                       key: String? = null, posted: Boolean = false): Boolean {
         if (!allowed(context)) return false
         return try {
             val manager = getManager(context)
@@ -212,23 +233,35 @@ private object BillAlarms {
                 Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH)
             }
             val intent = Intent(context, MainActivity::class.java)
-                .setAction(PLAN_ACTION)
+                .setAction(if (posted) "com.ledgerlens.app.LEDGER" else PLAN_ACTION)
+                .apply {
+                    if (key != null) {
+                        data = Uri.Builder().scheme("ledgerlens").authority("bill").appendPath(key).build()
+                        putExtra("billKey", key)
+                    }
+                }
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val open = PendingIntent.getActivity(context, ALARM_ID, intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val live = key != null || test
+            if (live && Build.VERSION.SDK_INT >= 36) {
+                builder.setRequestPromotedOngoing(true)
+                builder.setShortCriticalText(if (test) "测试" else "待确认")
+            }
             val notification = builder
                 .setSmallIcon(R.drawable.ic_bill_reminder)
                 .setColor(0xffbf5838.toInt())
-                .setContentTitle(if (test) "Ledger 能发通知了" else "账单到期提醒")
+                .setContentTitle(if (posted) "自动记账完成" else if (test) "Ledgerlens 通知测试" else "周期账单提醒")
                 .setContentText(body)
-                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setOngoing(live)
+                .setTimeoutAfterCompat(if (test) 30000L else 86400000L)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setLocalOnly(true)
                 .setContentIntent(open)
-                .setAutoCancel(true)
+                .setAutoCancel(key == null)
                 .build()
-            manager.notify(if (test) TEST_ID else ALARM_ID, notification)
+            manager.notify(key, if (posted) 4053 else if (test) TEST_ID else ALARM_ID, notification)
             true
         } catch (_: Exception) {
             false
@@ -265,7 +298,14 @@ private object BillAlarms {
             ?: if (oldDelivery == NONE) emptySet() else setOf(oldDelivery)
         val prior = BillHistory(prefs.getInt("next", NONE), prefs.getInt("missed", NONE), recent)
         val result = calendar.advance(now, priorCalendar, prior) {
-            granted && notify(context, false, "有账单即将到期，轻点查看周期与计划。")
+            val prefix = "${calendar.localDay(now)}|"
+            val keys = prefs.getStringSet("targets", emptySet()).orEmpty()
+                .filter { it.startsWith(prefix) }.map { it.substringAfter('|') }.sorted()
+            if (!granted) false
+            else if (keys.isEmpty()) notify(context, false, "有账单即将到期，轻点查看周期与计划。")
+            else keys.mapIndexed { i, key ->
+                notify(context, false, "第 ${i + 1} 笔 · 共 ${keys.size} 笔，轻点查看详情", key)
+            }.all { it }
         }
         val next = result.next
         var error = false

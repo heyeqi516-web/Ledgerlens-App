@@ -1,7 +1,7 @@
 name: ledger
 description: "Ledger · 本地优先的票据记账本"
 publish_to: 'none'
-version: 1.0.1+36
+version: 1.0.1+37
 
 environment:
   sdk: ^3.14.4
