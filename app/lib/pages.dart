@@ -227,7 +227,6 @@ extension _Bookshelf on _OverviewState {
     void step(int dir) => change(() => c.turn(dir, first, last));
     return Stack(
       children: [
-        Positioned.fill(child: _WeatherLayer(sky, reduce)),
         page(
           '日历',
           [
@@ -260,68 +259,60 @@ extension _Bookshelf on _OverviewState {
                       ? Period.year.at(c.day)
                       : Period.month.at(c.day)),
             ),
-            _Basin(
-              enabled: prefs['pool'] == true,
-              reduce: reduce,
-              open: () {
-                tick();
-                setPreference('pool', false);
-              },
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      ActionIcon(
-                        Icons.chevron_left_rounded,
-                        '上一页',
-                        () => step(-1),
-                      ),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => change(() {
-                            c.level = c.level == 1 ? 0 : 1;
-                            c.clear();
-                          }),
-                          child: AnimatedSwitcher(
-                            duration: Duration(milliseconds: reduce ? 0 : 210),
-                            child: SizedBox(
-                              key: ValueKey(caption),
-                              height: 30,
-                              child: fitText(caption, type(20, weight: strong)),
-                            ),
+            Column(
+              children: [
+                Row(
+                  children: [
+                    ActionIcon(
+                      Icons.chevron_left_rounded,
+                      '上一页',
+                      () => step(-1),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => change(() {
+                          c.level = c.level == 1 ? 0 : 1;
+                          c.clear();
+                        }),
+                        child: AnimatedSwitcher(
+                          duration: Duration(milliseconds: reduce ? 0 : 210),
+                          child: SizedBox(
+                            key: ValueKey(caption),
+                            height: 30,
+                            child: fitText(caption, type(20, weight: strong)),
                           ),
                         ),
                       ),
-                      ActionIcon(
-                        Icons.chevron_right_rounded,
-                        '下一页',
-                        () => step(1),
-                      ),
-                    ],
-                  ),
-                  _CalendarLens(
-                    weekStart: book.weekStart,
-                    day: c.day,
-                    level: c.level,
-                    range: c.selecting,
-                    reduce: reduce,
-                    turn: step,
-                    focus: (i) => change(() => c.day = i.clamp(first, last)),
-                    commit: (i) {
-                      tick();
-                      change(() {
-                        c.level = i;
-                        if (i != 1) c.clear();
-                      });
-                    },
-                    layer: (level) => switch (level) {
-                      0 => yearGrid(d.year),
-                      1 => monthGrid(d),
-                      _ => daySummary(d, items),
-                    },
-                  ),
-                ],
-              ),
+                    ),
+                    ActionIcon(
+                      Icons.chevron_right_rounded,
+                      '下一页',
+                      () => step(1),
+                    ),
+                  ],
+                ),
+                _CalendarLens(
+                  weekStart: book.weekStart,
+                  day: c.day,
+                  level: c.level,
+                  range: c.selecting,
+                  reduce: reduce,
+                  turn: step,
+                  focus: (i) => change(() => c.day = i.clamp(first, last)),
+                  commit: (i) {
+                    tick();
+                    change(() {
+                      c.level = i;
+                      if (i != 1) c.clear();
+                    });
+                  },
+                  layer: (level) => switch (level) {
+                    0 => yearGrid(d.year),
+                    1 => monthGrid(d),
+                    _ => daySummary(d, items),
+                  },
+                ),
+              ],
             ),
             const SizedBox(height: 15),
             if (c.selecting)
@@ -561,7 +552,7 @@ extension _Bookshelf on _OverviewState {
   Widget monthGrid(DateTime d) {
     final c = calendar;
     return _Month(
-      water: prefs['pool'] == true,
+      water: false,
       startOfWeek: book.weekStart,
       month: d,
       book: book,
@@ -606,4 +597,54 @@ class _Dots extends CustomPainter {
 
   @override
   bool shouldRepaint(_Dots old) => true;
+}
+
+extension _CalendarTotals on _OverviewState {
+  Widget calendarTotals(DaySpan span) {
+    final paid = stats.sum(span, 0), income = stats.sum(span, 1);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 3, 19, 13),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 6,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${stats.rows(span).length} 笔  ·  支出',
+                  style: type(13, color: context.secondary),
+                ),
+                const SizedBox(height: 4),
+                SizedBox(
+                  height: 42,
+                  child: Amount(
+                    book.inBase(paid),
+                    unit: book.base,
+                    size: 33,
+                    hidden: hidden,
+                    align: Alignment.centerLeft,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                fitText(
+                  hidden ? '收入  ••••' : '收入  ${book.showTotal(income)}',
+                  type(14, color: context.secondary, weight: semibold),
+                  alignment: Alignment.centerRight,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

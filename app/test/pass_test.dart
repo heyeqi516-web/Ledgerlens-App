@@ -53,11 +53,12 @@ void main() {
         await tap(t, Key('amount-$c'));
       }
       await tap(t, '完成');
-      await showAndTap(t, '找图标');
+      await showAndTap(t, '内置图标');
       await setField(t, 'issuer-search', 'ICBC');
       expect(find.text('工商银行'), findsOneWidget);
       expect(find.text('交通银行'), findsNothing);
       await tap(t, const Key('issuer-16'));
+      await showAndTap(t, const Key('card-styles-toggle'));
       await showAndTap(t, const Key('card-style-3'));
       await showAndTap(t, const Key('card-save'));
       final a = book.accounts.singleWhere((a) => a.name == '我的信用账户');
@@ -94,7 +95,8 @@ void main() {
       await setField(t, 'bank-currency-search', 'myr');
       await t.tap(find.textContaining('MYR').last);
       await t.pumpAndSettle();
-      await showAndTap(t, '相册选图');
+      await showAndTap(t, '选择图标');
+      await showAndTap(t, const Key('mark-photo'));
       await showAndTap(t, const Key('card-save'));
       final a = book.accounts.singleWhere((a) => a.name == '旅行卡');
       expect((a.unit, a.emblem), ('MYR', png));

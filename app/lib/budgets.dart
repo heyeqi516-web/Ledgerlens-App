@@ -6,17 +6,48 @@ extension _BudgetTools on _OverviewState {
     int? initial,
     bool clear = false,
     String? note,
+    BudgetCycle? cycle,
+    ValueChanged<BudgetCycle>? onCycle,
   }) async {
-    final visible = initial == null ? null : book.inBase(initial);
+    int? visible = initial == null ? null : book.inBase(initial);
+    final en = context.english;
+    final _AmountModes? modes = cycle == null
+        ? null
+        : (
+            initial: cycle.index,
+            items: [
+              for (final scope in BudgetCycle.values)
+                (
+                  label: scope == BudgetCycle.week
+                      ? (en ? 'Weekly' : '每周预算')
+                      : (en ? 'Monthly' : '每月预算'),
+                  amount: book.inBase(scope.limit(book)),
+                  protected:
+                      scope.limit(book) > 0 &&
+                      book.inBase(scope.limit(book)) == 0,
+                  canClear: scope.limit(book) > 0,
+                ),
+            ],
+            select: (index) {
+              final selected = BudgetCycle.values[index];
+              initial = selected.limit(book);
+              visible = book.inBase(selected.limit(book));
+              onCycle?.call(selected);
+            },
+          );
     final value = classic
         ? await _billAmount(
             book.base,
             visible ?? 0,
-            label: '$title（填 0 不设预算）',
+            label: context.uiLabel(title),
+            modes: modes,
+            clearLabel: clear && (modes != null || (initial ?? 0) > 0)
+                ? (en ? 'Turn off' : '停用')
+                : null,
             zero: true,
             // A nonzero saved cap can round to zero in a different unit.
             // Only an explicit keystroke may clear it.
-            requireInput: initial != null && initial > 0 && visible == 0,
+            requireInput: (initial ?? 0) > 0 && visible == 0,
           )
         : await amountPanel(
             title,

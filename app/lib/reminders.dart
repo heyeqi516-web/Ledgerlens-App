@@ -217,8 +217,14 @@ extension _Reminders on _OverviewState {
     await _synchronizeBills();
   }
 
-  Future<void> reminderPage() =>
-      preferenceScreen('账单提醒', (ctx, refresh) => [_ReminderControls(this)]);
+  Future<void> reminderPage() => preferenceScreen(
+    '账单提醒',
+    (ctx, refresh) => [_ReminderControls(this)],
+    help: const [
+      ('默认提前时间', '只用于新账单。已有账单可在编辑时单独调整。'),
+      ('收不到提醒', '先发一条测试通知。若未收到，请检查系统通知、后台运行和省电限制。'),
+    ],
+  );
 
   Future<int?> _chooseReminderTime() async {
     if (classic) {
@@ -425,11 +431,11 @@ class _ReminderControlsState extends State<_ReminderControls>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                owner.serviceTitle('新加的账单默认'),
+                owner.serviceTitle('默认提前时间'),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: Text(
-                    '已有的账单保持不变。每笔账单都能在编辑时单独调整。',
+                    '只影响新账单，可单独调整。',
                     style: type(13.5, color: ctx.secondary, height: 1.45),
                   ),
                 ),
@@ -479,7 +485,7 @@ class _ReminderControlsState extends State<_ReminderControls>
               ],
             ),
           )
-        : await owner.choice<int>('新加的账单默认', [
+        : await owner.choice<int>('默认提前时间', [
             for (final n in values) (n, _leadName(n)),
           ], current: owner._leadPreference);
     if (lead != null && mounted) await save('bill.lead', lead);
@@ -542,25 +548,14 @@ class _ReminderControlsState extends State<_ReminderControls>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Section(
+        _Section.preferences(
           [
             _ServiceRow(
-              '账单到期提醒',
+              '到期提醒',
               () => operate(enableMaster),
               key: const Key('reminder-master'),
               icon: Icons.notifications_active_outlined,
               on: enabled,
-              detail: '按各笔账单的提前天数，在 $time 合并提醒。系统可能延后送达。',
-            ),
-            _BillSetting(
-              title: limited ? '后台运行受限' : '后台与自启动',
-              icon: Icons.warning_amber_rounded,
-              key: const Key('reminder-background'),
-              warning: true,
-              subtitle: limited
-                  ? '手机限制了后台运行，可能收不到提醒。点此查看应用详情。'
-                  : '省电或自启动限制可能推迟提醒。点此查看应用详情。',
-              tap: () => operate(() => openSystem('background')),
             ),
             _ServiceRow(
               '提醒时间',
@@ -570,48 +565,29 @@ class _ReminderControlsState extends State<_ReminderControls>
               value: time,
             ),
             _ServiceRow(
-              '新加的账单默认',
+              '默认提前时间',
               () => operate(chooseDefault),
               key: const Key('reminder-default'),
               icon: Icons.today_outlined,
               value: _leadName(owner._leadPreference),
-              detail: '每笔账单都可以在编辑时单独调整。',
             ),
-            _ServiceRow(
-              '发一条试试',
-              () => operate(sendTest),
-              key: const Key('reminder-test'),
-              icon: Icons.send_outlined,
-              detail: personal
-                  ? '立即发送测试通知。收不到时请检查通知和后台设置。'
-                  : '立即发送测试通知。示例账本不会安排定时提醒。',
-            ),
-            if (!granted)
-              _ServiceRow(
-                canRequest
-                    ? '允许 Ledger 发通知'
-                    : !checked
-                    ? '正在检查通知权限'
-                    : '系统通知设置',
-                () => operate(access),
-                key: const Key('reminder-access'),
-                icon: Icons.notifications_none_rounded,
-                detail: canRequest
-                    ? '需要手机允许后才能发通知，你也可以先发一条试试。'
-                    : '通知未开启，点此查看手机的通知设置。',
-              ),
           ],
-          space: 18,
-          note: note,
+          note:
+              note ??
+              (!personal
+                  ? '示例账本仅支持测试通知'
+                  : enabled
+                  ? '同日合并提醒，隐藏账单名和金额'
+                  : null),
         ),
         if (detail)
-          _Section([
+          _Section.preferences([
             _ServiceRow(
               '下次提醒',
               null,
               icon: Icons.alarm_outlined,
               key: const Key('reminder-next'),
-              detail: upcoming,
+              value: upcoming,
             ),
             _ServiceRow(
               '查看待办',
@@ -620,20 +596,44 @@ class _ReminderControlsState extends State<_ReminderControls>
               icon: Icons.event_note_outlined,
               value: status?['missed'] == true ? '有未送达的提醒' : '',
             ),
-            if (granted)
-              _ServiceRow(
-                '系统通知已开启',
-                () => operate(access),
-                key: const Key('reminder-access'),
-                icon: Icons.notifications_none_rounded,
-              ),
             _ServiceRow(
               '刷新提醒',
               () => operate(refreshSchedule),
               key: const Key('reminder-refresh'),
               icon: Icons.refresh_rounded,
             ),
-          ], note: '同日提醒合并发送，通知中不显示账单名和金额。'),
+          ]),
+        _Section.preferences([
+          if (!granted || detail)
+            _ServiceRow(
+              '系统通知',
+              () => operate(access),
+              key: const Key('reminder-access'),
+              icon: Icons.notifications_none_rounded,
+              value: granted
+                  ? '已开启'
+                  : !checked
+                  ? '检查中'
+                  : canRequest
+                  ? '允许通知'
+                  : '未开启',
+            ),
+          _ServiceRow(
+            limited ? '后台运行受限' : '后台运行',
+            () => operate(() => openSystem('background')),
+            key: const Key('reminder-background'),
+            icon: limited
+                ? Icons.warning_amber_rounded
+                : Icons.battery_4_bar_outlined,
+            detail: limited ? '省电限制可能延迟提醒' : '',
+          ),
+          _ServiceRow(
+            '发送测试通知',
+            () => operate(sendTest),
+            key: const Key('reminder-test'),
+            icon: Icons.send_outlined,
+          ),
+        ]),
       ],
     );
   }

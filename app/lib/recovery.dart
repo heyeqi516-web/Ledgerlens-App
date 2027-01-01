@@ -52,7 +52,7 @@ class _RecoveryPageState extends State<_RecoveryPage> {
     Library? lib;
     try {
       final path = await device.invokeMethod<String>('directory');
-      lib = Library.onDevice(Directory(path!));
+      lib = _deviceLibrary(path!);
       await lib.open(target: widget.target);
       if (widget.target != null && !await lib.save(prefsOnly: true)) {
         throw const FileSystemException('无法切换');
@@ -88,7 +88,9 @@ class _RecoveryPageState extends State<_RecoveryPage> {
       late LedgerBook b;
       migration = null;
       if (empty) {
-        b = lib.demo ? LedgerBook.showcase() : LedgerBook.blank();
+        b = lib.demo
+            ? LedgerBook.showcase(extended: lib.followsSampleClock)
+            : LedgerBook.blank();
       } else if (point != null) {
         b = await lib.restorePreview(point.name);
       } else {
@@ -320,7 +322,9 @@ class _BackupRow extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                point.manual
+                point.encrypted
+                    ? LucideIcons.lock_keyhole
+                    : point.manual
                     ? Icons.bookmark_border_rounded
                     : Icons.restore_rounded,
                 size: 23,

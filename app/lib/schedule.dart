@@ -185,7 +185,10 @@ extension Schedule on LedgerBook {
         scheduled.title != due.title ||
         scheduled.repeat != due.repeat ||
         scheduled.everyDays != due.everyDays ||
+        scheduled.kind != due.kind ||
         scheduled.categoryId != due.categoryId ||
+        scheduled.subtype != due.subtype ||
+        scheduled.excludeBudget != due.excludeBudget ||
         scheduled.time != due.time ||
         scheduled.link != due.link ||
         card(p.account)?.archived == true ||

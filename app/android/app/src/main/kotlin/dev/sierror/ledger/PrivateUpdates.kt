@@ -116,7 +116,7 @@ internal object PrivateUpdates {
                     AlertDialog.Builder(a).setTitle("Ledgerlens ${info.versionName} 可更新")
                         .setMessage("安装包已下载并核对签名。").setNegativeButton("稍后", null)
                         .setPositiveButton("安装") { _, _ ->
-                            val uri = FileProvider.getUriForFile(a, a.packageName + ".updates", apk)
+                            val uri = FileProvider.getUriForFile(a, a.packageName + ".privateupdates", apk)
                             runCatching {
                                 a.startActivity(Intent(Intent.ACTION_VIEW)
                                     .setDataAndType(uri, "application/vnd.android.package-archive")

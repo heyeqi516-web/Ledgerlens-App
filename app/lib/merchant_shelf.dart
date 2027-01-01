@@ -153,3 +153,57 @@ final starterShopCategories = {
   for (final g in starterShopGroups)
     for (final s in g.$3) s: g.$2,
 };
+
+/// A shortcut's position is independent of the suggested posting category.
+extension MerchantMemory on LedgerBook {
+  static const off = '!off', ambiguous = '!mixed';
+  Category? suggestMerchant(String title, {bool income = false}) {
+    final name = title.trim();
+    final rule = merchantRules[name];
+    if (rule == off || rule == ambiguous) return null;
+    final choice =
+        rule ?? merchants[name] ?? (income ? null : shops.categoryFor(name));
+    final c = category(choice ?? '');
+    if (c == null ||
+        c.hidden ||
+        c.income != income ||
+        c.parent.isNotEmpty && category(c.parent)?.hidden != false) {
+      return null;
+    }
+    return c;
+  }
+
+  void rememberMerchant(String title, Category selected) {
+    final name = title.trim();
+    if (name.isEmpty ||
+        name == selected.name ||
+        merchantRules.containsKey(name)) {
+      return;
+    }
+    final previous = merchants[name];
+    if (previous != null &&
+        previous != selected.id &&
+        category(previous)?.income == selected.income) {
+      merchantRules[name] = ambiguous;
+      return;
+    }
+    merchants[name] = selected.id;
+  }
+
+  void setMerchantRule(String title, String? rule) {
+    final name = title.trim();
+    if (name.isEmpty || name.length > 140) {
+      throw const FormatException('请检查商家名称');
+    }
+    if (rule != null && rule != off && category(rule)?.income != false) {
+      throw const FormatException('请选择支出分类');
+    }
+    if (rule == null) {
+      merchantRules.remove(name);
+    } else {
+      merchantRules[name] = rule;
+    }
+    merchants.remove(name);
+    touch();
+  }
+}

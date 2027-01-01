@@ -9,6 +9,108 @@ class Brand {
   bool get market => pkg.isNotEmpty;
 }
 
+// Network emblems are separate from banking apps (e.g. UnionPay and 云闪付).
+// Only identifiers and reviewed URLs ship. Downloads follow the brand policy.
+class NetworkEmblem extends Brand {
+  const NetworkEmblem(
+    this.network,
+    String name,
+    this.file,
+    this.digest,
+    this.vectorDigest,
+  ) : super('$name · 卡组织', '', 'network-$file');
+  final CardNetwork network;
+  final String file, digest, vectorDigest;
+
+  String get vectorFile => network == CardNetwork.amex ? 'amex' : file;
+  Iterable<Uri> get vectorSources {
+    final (repo, revision, folder) = network == CardNetwork.amex
+        ? (
+            'gilbarbara/logos',
+            '875d71c5a8e4aa90a33f8b3ea15b8945de9cc183',
+            'logos',
+          )
+        : (
+            'aaronfagan/svg-credit-card-payment-icons',
+            '6dd023ae32415ed7b01bf809f15a25613a52098c',
+            'logo',
+          );
+    final path = '$folder/$vectorFile.svg';
+    return [
+      Uri.https('cdn.jsdelivr.net', '/gh/$repo@$revision/$path'),
+      Uri.https('raw.githubusercontent.com', '/$repo/$revision/$path'),
+    ];
+  }
+
+  bool acceptsVector(Uint8List bytes) =>
+      bytes.length <= 65536 && sha256.convert(bytes).toString() == vectorDigest;
+
+  // Keep a verified PNG fallback for offline upgrades and mirrors missing SVGs.
+  @override
+  List<(String, String)> get reviewed => [
+    (
+      'https://raw.githubusercontent.com/That-Ambuj/payment-logos-png/c18f6f69808fc1dd22c5c9214ddf14412abd1654/assets/cards/$file.png',
+      digest,
+    ),
+    (
+      'https://cdn.jsdelivr.net/gh/That-Ambuj/payment-logos-png@c18f6f69808fc1dd22c5c9214ddf14412abd1654/assets/cards/$file.png',
+      digest,
+    ),
+  ];
+}
+
+const networkEmblems = <NetworkEmblem>[
+  NetworkEmblem(
+    CardNetwork.unionPay,
+    '银联',
+    'unionpay',
+    'd64939ebc564ea79964fe860b3bce73c2d2d570de594057dc231c144f964398b',
+    '9352f48b6796a44cf70abf5c06dfe5636c492804ff61e40decb547e5ad36c164',
+  ),
+  NetworkEmblem(
+    CardNetwork.visa,
+    'Visa',
+    'visa',
+    '913c07987e49c0510c634d23c42f99abbafcba2dd099c8ed26c3f59c799936c5',
+    '8d837bb887be5ac1a959c8bfc8874dc35d1571d5953efa560b1f317ed6f56bb4',
+  ),
+  NetworkEmblem(
+    CardNetwork.mastercard,
+    'Mastercard',
+    'mastercard',
+    '2cf1308bafe4fb51b9bc1a4b2c007e6cbf59bfe2b255fded7cc9d22456429ba0',
+    '1c8f56fb410ec06e8467423cec0fb9fe54d6b18eba703591548d3159e744496b',
+  ),
+  NetworkEmblem(
+    CardNetwork.amex,
+    'American Express',
+    'american-express',
+    'c528c0f9afe2a0d3caa58dfb3bac6cc646802a4b685f3606d1b68f6af098de30',
+    '7fd80abac8d1a35f065597d82a1f07f73624281de91f74c1fdce7bb244ea013e',
+  ),
+  NetworkEmblem(
+    CardNetwork.jcb,
+    'JCB',
+    'jcb',
+    'a1c4cc2d79af48f0d935a27bedb5259b1a2743a371643fe0b5f7aa5b2d85d36e',
+    '5feacae1824b67253308bf7e85e5d128bacf834d6c422370eb4ecafd206444dc',
+  ),
+  NetworkEmblem(
+    CardNetwork.discover,
+    'Discover',
+    'discover',
+    'b8aa2fba759b8c33905201afa7e8304ef00d48d5cf183a6e2a5b387dfee949d8',
+    '8ef8d5002bc7364c2468f24156a6cb5bd9321a4461f4fda5de5aa21cfc9a13ca',
+  ),
+  NetworkEmblem(
+    CardNetwork.diners,
+    'Diners Club',
+    'diners',
+    'c75ef583ef6eb31da87a95658edcfe68d745d1cecb5312830d7053bb97f87a16',
+    '3fff05e537bf45e3d8b2e76e861654b5cb9e519eb98fef267d76b1a2060008b8',
+  ),
+];
+
 String _brandKey(String s) =>
     _compactMark(s)
         .replaceAll('é', 'e')
@@ -24,7 +126,7 @@ final _brandAliases = <String, Brand>{
       if (n.isNotEmpty) _brandKey(n): b,
 };
 final _suffixes = RegExp(
-  r'(信用卡|储蓄卡|借记卡|银行卡|钱包|支付|会员|订阅|年付|月付|年费|月费|月卡|季卡|年卡|超级会员|大会员|余额|零钱|自动续费|充值|通行证|标准版?|高级版?|连续包月|plus|pro|premium|vip|卡|[0-9]{4})[+ ]*$',
+  r'(家庭版|家庭组|家庭|个人版|[0-9]+(?:gb|tb)|话费套餐|话费|宽带|信用卡|储蓄卡|借记卡|银行卡|钱包|支付|会员|订阅|年付|月付|年费|月费|月卡|季卡|年卡|超级会员|大会员|余额|零钱|自动续费|充值|通行证|标准版?|高级版?|连续包月|plus|pro|premium|vip|卡|[0-9]{4})[+ ]*$',
 );
 Brand? matchBrand(String name) {
   var q = _brandKey(name);
@@ -53,7 +155,12 @@ List<Brand> findBrands(String input) {
   return <Brand>{?exact, ...prefix, ...rest}.toList();
 }
 
-const commonBrands = <Brand>[...starterBrands, ..._moreBrands, ..._extraBrands];
+const commonBrands = <Brand>[
+  ...starterBrands,
+  ..._moreBrands,
+  ..._extraBrands,
+  ...networkEmblems,
+];
 const starterBrands = <Brand>[
   Brand(
     '支付宝',
@@ -122,19 +229,19 @@ const starterBrands = <Brand>[
   Brand('中信银行', '中信 citic', '146845_1797429632', 'com.ecitic.bank.mobile'),
   Brand(
     '中国移动',
-    '10086 中国移动话费 移动话费 中国移动话费套餐',
+    '10086 中国移动话费 移动话费 中国移动话费套餐 移动话费套餐 移动宽带 中国移动宽带',
     '1105826_1798449079',
     'com.greenpoint.android.mc10086.activity',
   ),
   Brand(
     '中国联通',
-    '10010 中国联通宽带 中国联通话费',
+    '10010 中国联通宽带 中国联通话费 联通 联通话费 联通宽带 中国联通话费套餐 联通话费套餐',
     '3722_1797345428',
     'com.sinovatech.unicom.ui',
   ),
   Brand(
     '中国电信',
-    '10000 中国电信宽带 电信宽带 中国电信话费',
+    '10000 中国电信宽带 电信宽带 中国电信话费 电信 电信话费 中国电信话费套餐 电信话费套餐',
     '86073_1797320689',
     'com.ct.client',
   ),
@@ -154,7 +261,11 @@ const starterBrands = <Brand>[
   Brand('Google', '谷歌', 'google'),
   Brand('YouTube', '油管', 'youtube'),
   Brand('Discord', '', 'discord'),
-  Brand('Gemini', 'GoogleAIPro', 'google-gemini'),
+  Brand(
+    'Gemini',
+    'GoogleAIPro GoogleAIUltra GoogleGemini GoogleOneAIPro GoogleOneAIPremium',
+    'google-gemini',
+  ),
   Brand('PayPal', '贝宝', 'paypal'),
   Brand('Dropbox', '', 'dropbox'),
   Brand('Epic Games', 'epic', 'epic-games'),
@@ -176,6 +287,23 @@ bool reviewedSmallMark(Uint8List data) =>
     _reviewedDigests.contains(sha256.convert(data).toString());
 
 extension BrandDownload on MarkSearch {
+  Future<Uint8List?> networkVector(NetworkEmblem mark) async {
+    if (!networkEmblems.contains(mark)) throw const FormatException();
+    for (final uri in mark.vectorSources) {
+      _check();
+      try {
+        final bytes = await _get(uri, 65536);
+        _check();
+        if (mark.acceptsVector(bytes)) return bytes;
+      } on ServiceCancelled {
+        rethrow;
+      } catch (_) {
+        _check();
+      }
+    }
+    return null;
+  }
+
   Future<Uint8List> brandBytes(Brand brand, {bool refresh = false}) async =>
       (await loadBrand(brand, refresh: refresh)).data;
 

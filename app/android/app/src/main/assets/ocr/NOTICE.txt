@@ -1,0 +1,16 @@
+PP-OCRv6 tiny text detection and recognition models
+
+PaddleOCR
+Copyright (c) 2016 PaddlePaddle Authors. All Rights Reserved.
+https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det
+https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec
+
+RapidOCR
+Copyright (c) 2021 RapidOCR Authors. All rights reserved.
+Copyright (c) 2021 RapidAI. All rights reserved.
+https://www.modelscope.cn/models/RapidAI/RapidOCR
+
+Ledger ships the ONNX conversions from RapidAI/RapidOCR v3.10.0 with
+unchanged model bytes. PP-OCRv6_det_tiny.onnx and PP-OCRv6_rec_tiny.onnx
+are packaged as det.onnx and rec.onnx respectively.
+Licensed under Apache License 2.0. See assets/Apache-2.0.txt.

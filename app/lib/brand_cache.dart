@@ -1,5 +1,139 @@
 part of 'main.dart';
 
+// Legacy downloads are seven 120 × 80 card illustrations. Unframe only
+// these images, at cache load time, never during a card or scroll animation.
+Future<Uint8List> _legacyNetworkArtwork(
+  NetworkEmblem source,
+  Uint8List data,
+) async {
+  const w = 120, h = 80;
+  if (data.length < 57 ||
+      ByteData.sublistView(data).getUint32(16) != w ||
+      ByteData.sublistView(data).getUint32(20) != h) {
+    return data;
+  }
+  final codec = await ui.instantiateImageCodec(data);
+  late final Uint8List pixels;
+  try {
+    final image = (await codec.getNextFrame()).image;
+    try {
+      final raw = await image.toByteData();
+      if (raw == null || raw.lengthInBytes != w * h * 4) return data;
+      pixels = Uint8List.sublistView(raw);
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    codec.dispose();
+  }
+  switch (source.network) {
+    case CardNetwork.visa:
+      // The single-colour wordmark has an open counter inside the A.
+      // Recover that hole as well, or white-on-dark fills it solid.
+      for (int i = 0; i < pixels.length; i += 4) {
+        final a = ((pixels[i + 3] - pixels[i]) * 255 / 235).round().clamp(
+          0,
+          255,
+        );
+        pixels[i] = a * 20 ~/ 255;
+        pixels[i + 1] = a * 52 ~/ 255;
+        pixels[i + 2] = a * 203 ~/ 255;
+        pixels[i + 3] = a;
+      }
+    case CardNetwork.amex:
+      // White outline on a solid #0690ff field. Recover its coverage from
+      // the red channel, including the antialiasing of the white letters.
+      pixels.fillRange(0, w * 4 * 5, 0);
+      pixels.fillRange(w * 4 * (h - 5), pixels.length, 0);
+      for (int i = 0; i < pixels.length; i += 4) {
+        final a = ((pixels[i] * 255 - pixels[i + 3] * 6) / 249).round().clamp(
+          0,
+          255,
+        );
+        pixels.fillRange(i, i + 4, a);
+      }
+    case CardNetwork.diners:
+      // Keep the two-tone lozenge, not the outer blue gradient.
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final dx = math.max(0.0, (x + .5 - 60).abs() - 6.5), dy = y + .5 - 40;
+          final t = unit(25.5 - math.sqrt(dx * dx + dy * dy));
+          if (t == 1) continue;
+          final i = 4 * (y * w + x);
+          for (int c = i; c < i + 4; c++) {
+            pixels[c] = (pixels[c] * t).round();
+          }
+        }
+      }
+    default:
+      // Discover's orange card corner is separate from the wordmark.
+      if (source.network == CardNetwork.discover) {
+        pixels.fillRange(48 * w * 4, pixels.length, 0);
+      }
+      final original = source.network == CardNetwork.jcb
+          ? Uint8List.fromList(pixels)
+          : null;
+      if (!liftMarkBorder(pixels, w, h)) return data;
+      if (source.network == CardNetwork.discover) {
+        // The cut-outs of D and R also show the card surface. Leave the
+        // orange disc intact when removing the neutral matte.
+        for (int i = 0; i < pixels.length; i += 4) {
+          if ((pixels[i] - pixels[i + 2]).abs() > 6) continue;
+          final a = ((pixels[i + 3] - pixels[i]) * 255 / 229).round().clamp(
+            0,
+            255,
+          );
+          pixels[i] = 26 * a ~/ 255;
+          pixels[i + 1] = 25 * a ~/ 255;
+          pixels[i + 2] = 24 * a ~/ 255;
+          pixels[i + 3] = a;
+        }
+      }
+      if (original != null) {
+        // JCB's white lettering opens onto the edge of each coloured bar.
+        // Preserve its centre wherever the bar continues above and below.
+        for (int x = 0; x < w; x++) {
+          if (pixels[(23 * w + x) * 4 + 3] < 127 ||
+              pixels[(55 * w + x) * 4 + 3] < 127) {
+            continue;
+          }
+          for (int y = 25; y < 55; y++) {
+            final i = 4 * (y * w + x);
+            pixels.setRange(i, i + 4, original, i);
+          }
+        }
+      }
+  }
+  final bounds = markBounds(pixels, w, h);
+  final result = Completer<ui.Image>();
+  final offset = 4 * (bounds.top.toInt() * w + bounds.left.toInt());
+  // Pack the crop into contiguous scanlines for all Android codecs.
+  final width = bounds.width.toInt(), height = bounds.height.toInt();
+  final crop = Uint8List(width * height * 4);
+  for (var y = 0; y < height; y++) {
+    crop.setRange(
+      y * width * 4,
+      (y + 1) * width * 4,
+      pixels,
+      offset + y * w * 4,
+    );
+  }
+  ui.decodeImageFromPixels(
+    crop,
+    width,
+    height,
+    ui.PixelFormat.rgba8888,
+    result.complete,
+  );
+  final image = await result.future;
+  try {
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    return png == null ? data : Uint8List.sublistView(png);
+  } finally {
+    image.dispose();
+  }
+}
+
 /// Public images are optional. They never enter the ledger, backup or user art.
 class BrandCache extends ChangeNotifier {
   BrandCache(
@@ -53,7 +187,26 @@ class BrandCache extends ChangeNotifier {
     }
   }
 
-  Iterable<Brand> get _registered => catalog.followedBy(_directory.values);
+  // Inspect loaded slots only. Typing never creates a network request.
+  Iterable<Brand> cachedMatches(String input) sync* {
+    final q = input.trim();
+    final candidates = q.isEmpty
+        ? _registered
+        : <Brand>{
+            ?brandForTitle(q),
+            ...findBrands(q),
+            for (final b in _directory.values)
+              if (b.name.toLowerCase().contains(q.toLowerCase())) b,
+          };
+    for (final b in candidates) {
+      if (slots[b.id]?.value != null) yield b;
+    }
+  }
+
+  Iterable<Brand> get _registered sync* {
+    yield* catalog;
+    yield* _directory.values;
+  }
 
   final slots = <String, ValueNotifier<Uint8List?>>{};
   ValueNotifier<Uint8List?> slot(Brand brand) =>
@@ -100,16 +253,34 @@ class BrandCache extends ChangeNotifier {
   DateTime? _last;
   MarkSearch? _job;
   Future<void> _tail = Future.value();
+  static bool _validCache(
+    Brand brand,
+    Uint8List bytes, {
+    required bool upgrading,
+  }) {
+    if (bytes.length < 57) return false;
+    final header = ByteData.sublistView(bytes);
+    if (header.getUint32(0) != 0x89504e47) return false;
+    final w = header.getUint32(16), h = header.getUint32(20);
+    if (brand is! NetworkEmblem) return w == 160 && h == 160;
+    return upgrading
+        ? w == 120 && h == 80
+        : NetworkArtwork.validSize(brand, w, h);
+  }
+
   File _v2(Directory dir, Brand brand) =>
       File('${dir.path}${Platform.pathSeparator}${brand.id}.v2.png');
   File _ordinary(Directory dir, Brand brand) => brand.reviewed.isEmpty
       ? _v2(dir, brand)
       : File('${dir.path}${Platform.pathSeparator}${brand.id}.v3.png');
-  File file(Directory dir, Brand brand) => brand.perfectPackage == null
+  File file(Directory dir, Brand brand) => brand is NetworkEmblem
+      ? File('${dir.path}${Platform.pathSeparator}${brand.id}.v5.png')
+      : brand.perfectPackage == null
       ? _ordinary(dir, brand)
       : File('${dir.path}${Platform.pathSeparator}${brand.id}.v4.png');
   Iterable<File> _older(Directory dir, Brand brand) sync* {
-    if (brand.perfectPackage != null && brand.reviewed.isNotEmpty) {
+    if (brand is NetworkEmblem ||
+        (brand.perfectPackage != null && brand.reviewed.isNotEmpty)) {
       yield _ordinary(dir, brand);
     }
     if (brand.perfectPackage != null || brand.reviewed.isNotEmpty) {
@@ -286,14 +457,18 @@ class BrandCache extends ChangeNotifier {
                 existing.contains(f.path) &&
                 await f.length() <= 120000) {
               final data = await f.readAsBytes();
-              if (_current(v) &&
-                  data.length >= 57 &&
-                  ByteData.sublistView(data).getUint32(0) == 0x89504e47 &&
-                  ByteData.sublistView(data).getUint32(16) == 160 &&
-                  ByteData.sublistView(data).getUint32(20) == 160) {
-                // Older installations cached X as a white letter on a dark disc.
-                // Adapt it in memory, even offline, without changing the file.
-                if (brand.id == 'x') {
+              if (!_current(v)) return;
+              if (_validCache(brand, data, upgrading: upgrading)) {
+                if (brand is NetworkEmblem && upgrading) {
+                  try {
+                    final logo = await _legacyNetworkArtwork(brand, data);
+                    if (!_current(v)) return;
+                    cell.value = logo;
+                  } on Exception {
+                    // A damaged cache file must not block unrelated brands.
+                  }
+                } else if (brand.id == 'x') {
+                  // Older installations cached X as a white letter on a dark disc.
                   try {
                     final mask = await prepareMark(
                       data,
@@ -353,7 +528,22 @@ class BrandCache extends ChangeNotifier {
             try {
               final Uint8List data;
               var f = file(dir, brand);
-              if (fetch != null) {
+              if (brand is NetworkEmblem) {
+                final bytes = fetch != null
+                    ? await fetch!(brand)
+                    : await job.networkVector(brand);
+                if (!_current(v)) return;
+                if (bytes != null &&
+                    !_validCache(brand, bytes, upgrading: true)) {
+                  data = await NetworkArtwork.render(brand, bytes);
+                } else {
+                  // A failed refresh never replaces a good cached mark.
+                  if (slot(brand).value != null) continue;
+                  f = _ordinary(dir, brand);
+                  data = bytes ?? await job.brandBytes(brand);
+                  if (!_validCache(brand, data, upgrading: true)) continue;
+                }
+              } else if (fetch != null) {
                 data = await fetch!(brand);
               } else if (brand is DirectoryBrand) {
                 final bytes = await job.directoryIcon(brand);
@@ -380,12 +570,17 @@ class BrandCache extends ChangeNotifier {
                 )).preferred;
               }
               if (!_current(v)) return;
+              final display =
+                  brand is NetworkEmblem && f.path == _ordinary(dir, brand).path
+                  ? await _legacyNetworkArtwork(brand, data)
+                  : data;
+              if (!_current(v)) return;
               final tmp = File('${f.path}.tmp');
               await tmp.writeAsBytes(data, flush: true);
               if (!_current(v)) return;
               await tmp.rename(f.path);
               if (!_current(v)) return;
-              slot(brand).value = data;
+              slot(brand).value = display;
               _notify();
               for (final old in _older(dir, brand)) {
                 if (old.path != f.path && await old.exists()) {
@@ -438,23 +633,20 @@ final _planBrand = () {
 }();
 
 Brand? brandForTitle(String title) {
-  final match = matchBrand(title) ?? matchShopBranch(title);
+  final key = title.split(' · ').first.trim();
+  final match = matchBrand(key) ?? matchShopBranch(key);
   if (match != null) return match;
-  final key = title.trim();
   final offer = _planBrand[key.toLowerCase()];
   if (offer != null) return offer;
   final game = _membershipSources[key];
   if (game != null) return matchBrand(game);
-  final split = key.indexOf(' · ');
-  if (split > 0 && _gamePrices.containsKey(key.substring(0, split))) {
-    return matchBrand(key.substring(0, split));
-  }
   return null;
 }
 
 // Fixed public IDs, independent of the user's own records and activity.
 final initialBrands = <Brand>{
   ...starterBrands,
+  ...networkEmblems,
   for (final name in const [
     '天猫',
     '美团外卖',
@@ -570,27 +762,30 @@ Widget? _localBadge(
   if (badge == null) return null;
   final mono = name == 'X' || name == 'Copilot';
   final reverse = mono && context.dark;
-  return ExcludeSemantics(
-    child: Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: reverse
-            ? Colors.white
-            : mono
-            ? _markBlack
-            : Color(badge.$2),
-        borderRadius: BorderRadius.circular(size * 0.24),
-      ),
-      child: Text(
-        badge.$1,
-        textScaler: TextScaler.noScaling,
-        style: type(
-          size * (badge.$1.length > 1 ? 0.39 : 0.52),
-          height: 1,
-          weight: FontWeight.w800,
-          color: reverse ? _markBlack : Colors.white,
+  return _MarkShadow(
+    size,
+    child: ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: reverse
+              ? Colors.white
+              : mono
+              ? _markBlack
+              : Color(badge.$2),
+          borderRadius: BorderRadius.circular(size * 0.24),
+        ),
+        child: Text(
+          badge.$1,
+          textScaler: TextScaler.noScaling,
+          style: type(
+            size * (badge.$1.length > 1 ? 0.39 : 0.52),
+            height: 1,
+            weight: FontWeight.w800,
+            color: reverse ? _markBlack : Colors.white,
+          ),
         ),
       ),
     ),
@@ -612,14 +807,13 @@ const _markBlack = Color(0xff121316);
 // The opaque surface sits behind the PNG: full-bleed art covers it, while
 // transparent pixels reveal the same plate on lists, receipts and the picker.
 class BrandTile extends StatelessWidget {
-  const BrandTile(
-    this.bytes,
-    this.size, {
-    this.brand,
-    this.fallback,
-    super.key,
-  });
-  final Uint8List bytes;
+  BrandTile(Uint8List bytes, this.size, {this.brand, this.fallback, super.key})
+    : image = MemoryImage(bytes);
+  BrandTile.stored(String encoded, this.size, {super.key})
+    : image = _BookImage(encoded),
+      brand = null,
+      fallback = null;
+  final ImageProvider image;
   final double size;
   final Brand? brand;
   final Widget? fallback;
@@ -628,26 +822,29 @@ class BrandTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final mono = _monoBrands.contains(brand?.id);
     final blackPlate = mono && !context.dark;
-    return Container(
-      width: size,
-      height: size,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: blackPlate ? _markBlack : Colors.white,
-        borderRadius: BorderRadius.circular(size * .24),
-      ),
-      child: Image.memory(
-        bytes,
-        fit: BoxFit.cover,
-        color: mono ? (blackPlate ? Colors.white : _markBlack) : null,
-        excludeFromSemantics: true,
-        errorBuilder: (_, _, _) =>
-            fallback ??
-            Icon(
-              Icons.storefront_outlined,
-              size: size * .55,
-              color: blackPlate ? Colors.white : _markBlack,
-            ),
+    return _MarkShadow(
+      size,
+      child: Container(
+        width: size,
+        height: size,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: blackPlate ? _markBlack : Colors.white,
+          borderRadius: BorderRadius.circular(size * .24),
+        ),
+        child: Image(
+          image: image,
+          fit: BoxFit.cover,
+          color: mono ? (blackPlate ? Colors.white : _markBlack) : null,
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => fallback != null
+              ? _EmbeddedMark(child: fallback!)
+              : Icon(
+                  Icons.storefront_outlined,
+                  size: size * .55,
+                  color: blackPlate ? Colors.white : _markBlack,
+                ),
+        ),
       ),
     );
   }
@@ -757,6 +954,9 @@ extension _BrandSettings on _OverviewState {
                 TextFormField(
                   initialValue: initial,
                   key: const Key('brand-query'),
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  hintLocales: c.writingLocales,
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search_rounded),
                     hintText: '搜索品牌、简称或英文名',
@@ -871,23 +1071,20 @@ extension _BrandSettings on _OverviewState {
           children: [
             serviceTitle('常用品牌图标'),
             Text(brandProgress(cache), style: type(13, color: ctx.secondary)),
-            _ServiceRow(
-              '自动匹配',
-              () async {
-                if (cache.enabled) {
-                  cache.setEnabled(false);
-                  save();
-                } else {
-                  await offerBrands();
-                }
-              },
-              on: cache.enabled,
-              detail: cache.enabled ? '手选图标优先' : '',
-            ),
-            _ServiceRow('仅用 Wi-Fi 下载', () {
-              cache.onlyWifi(!cache.wifiOnly);
+            _ServiceRow('自动匹配', () {
+              cache.setEnabled(!cache.enabled, wifiOnly: cache.wifiOnly);
               save();
-            }, on: cache.wifiOnly),
+            }, on: cache.enabled),
+            _ServiceRow(
+              '仅用 Wi-Fi 下载',
+              cache.enabled
+                  ? () {
+                      cache.onlyWifi(!cache.wifiOnly);
+                      save();
+                    }
+                  : null,
+              on: cache.wifiOnly,
+            ),
             _ServiceRow(
               '浏览图标库',
               () => browseBrands(cache),

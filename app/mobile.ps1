@@ -1,13 +1,15 @@
 # Use a child process (pwsh -File) so the project environment ends with it.
 [CmdletBinding()]
 param(
-    [ValidateSet('check', 'schedule', 'live', 'apk', 'probe', 'publish', 'run')]
+    [ValidateSet('check', 'schedule', 'lint', 'live', 'apk', 'probe', 'publish', 'run')]
     [string] $Action = 'check',
     [string] $DeviceId,
     [ValidateSet('android-arm64', 'android-x64', 'universal')]
     [string] $Architecture = 'android-arm64',
     [ValidateSet('Classic', 'G')]
     [string] $Edition = 'Classic',
+    [string] $SpeechPack,
+    [string] $ModelScopePack,
     [switch] $Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -32,13 +34,24 @@ if ($Action -eq 'run' -and [string]::IsNullOrWhiteSpace($DeviceId)) {
 function Test-LedgerSchedule {
     $production = @('android/app/src/main/kotlin/dev/sierror/ledger/BillSchedule.kt','android/app/src/main/kotlin/dev/sierror/ledger/PaymentParser.kt')
     $tests = @('android/app/src/test/kotlin/dev/sierror/ledger/BillScheduleTest.kt','android/app/src/test/kotlin/dev/sierror/ledger/PaymentParserTest.kt')
+    $production += 'android/app/src/main/kotlin/dev/sierror/ledger/SpeechArchive.kt'
+    $production += 'android/app/src/main/kotlin/dev/sierror/ledger/SpeechSources.kt'
+    $tests += 'android/app/src/test/kotlin/dev/sierror/ledger/SpeechSourcesTest.kt'
+    $tests += 'android/app/src/test/kotlin/dev/sierror/ledger/SpeechArchiveTest.kt'
+    $production += 'android/app/src/main/kotlin/dev/sierror/ledger/UpdateAsset.kt'
+    $tests += 'android/app/src/test/kotlin/dev/sierror/ledger/UpdateAssetTest.kt'
     $output = Join-Path $PSScriptRoot 'build/ledger-tests'
     New-Item -Path $output -ItemType Directory -Force | Out-Null
     $jar = Join-Path $output 'schedule.jar'
+    $speechLibs = @(Get-ChildItem -Path "$output/speech-libs/*.jar" -File -ErrorAction SilentlyContinue)
+    if ($speechLibs.Count -lt 2) {
+        throw 'Build the Android app once to prepare the speech archive dependencies.'
+    }
+    $speechPath = $speechLibs.FullName -join [IO.Path]::PathSeparator
     if (Get-Command 'kotlinc' -ErrorAction SilentlyContinue) {
-        kotlinc $production $tests -jvm-target 17 -include-runtime -d $jar
+        kotlinc $production $tests -jvm-target 17 -classpath $speechPath -include-runtime -d $jar
         if ($LASTEXITCODE -ne 0) { throw 'Schedule test compilation failed.' }
-        java -jar $jar
+        $runtimePath = $jar
     } else {
         # Use the Kotlin compiler bundled with the exact Gradle distribution
         # specified by this project. This path performs no downloads.
@@ -50,19 +63,52 @@ function Test-LedgerSchedule {
         if (!$lib) { throw 'Build the APK once to obtain the Gradle distribution or install kotlinc.' }
         $stdlib = Get-ChildItem -Path "$lib/kotlin-stdlib-[0-9]*.jar" -File | Select-Object -First 1 -ExpandProperty FullName
         if (!$stdlib) { throw 'The Gradle distribution does not contain kotlin-stdlib.' }
-        java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -jvm-target 17 -no-stdlib -no-reflect -cp $stdlib -d $jar $production $tests
+        java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -jvm-target 17 -no-stdlib -no-reflect -cp "$stdlib$([IO.Path]::PathSeparator)$speechPath" -d $jar $production $tests
         if ($LASTEXITCODE -ne 0) { throw 'Schedule test compilation failed.' }
-        java -cp "$jar$([IO.Path]::PathSeparator)$stdlib" dev.sierror.ledger.BillScheduleTestKt
+        $runtimePath = "$jar$([IO.Path]::PathSeparator)$stdlib"
     }
+    $runtimePath += "$([IO.Path]::PathSeparator)$speechPath"
+    java -cp $runtimePath dev.sierror.ledger.BillScheduleTestKt
     if ($LASTEXITCODE -ne 0) { throw 'Schedule checks failed.' }
+    $packOptions = @()
+    if ($SpeechPack) { $packOptions += (Resolve-Path -LiteralPath $SpeechPack).Path }
+    if ($ModelScopePack) {
+        if (!$SpeechPack) { throw 'Supply -SpeechPack with -ModelScopePack to compare both archives.' }
+        $packOptions += (Resolve-Path -LiteralPath $ModelScopePack).Path
+    }
+    java -cp $runtimePath dev.sierror.ledger.SpeechSourcesTestKt
+    if ($LASTEXITCODE -ne 0) { throw 'Speech download source checks failed.' }
+    java -cp $runtimePath dev.sierror.ledger.SpeechArchiveTestKt @packOptions
+    if ($LASTEXITCODE -ne 0) { throw 'Speech archive checks failed.' }
+    java -cp $runtimePath dev.sierror.ledger.UpdateAssetTestKt
+    if ($LASTEXITCODE -ne 0) { throw 'Update asset checks failed.' }
 }
 
+if ($Action -eq 'lint') {
+    # Flutter regenerates local.properties when building on Windows. Escape
+    # only the drive colon for Android Lint, preserving the Java property value.
+    $properties = Join-Path $PSScriptRoot 'android/local.properties'
+    if ($IsWindows -and (Test-Path -LiteralPath $properties)) {
+        $original = [IO.File]::ReadAllText($properties)
+        $escaped = $original -creplace '(?m)^((?:sdk\.dir|flutter\.sdk)=[a-zA-Z]):(?=\\\\)', '${1}\:'
+        if ($escaped -cne $original) {
+            [IO.File]::WriteAllText($properties, $escaped)
+        }
+    }
+    Set-Location -LiteralPath (Join-Path $PSScriptRoot 'android')
+    $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
+    $params = @(':app:lintRelease', '--max-workers=2', '--no-parallel')
+    if ($Offline) { $params += '--offline' }
+    if ($Architecture -ne 'universal') { $params += "-Ptarget-platform=$Architecture" }
+    & $wrapper @params
+    exit $LASTEXITCODE
+}
 if ($Action -eq 'schedule') {
     Test-LedgerSchedule
     exit 0
 }
 if ($Offline -and $Action -eq 'live') {
-    throw 'Live quotes and weather need a network connection.'
+    throw 'Live quotes need a network connection.'
 }
 $fetch = @('pub', 'get')
 if ($Offline) { $fetch += '--offline' }
@@ -71,6 +117,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $editionArgs = @()
 if ($Action -eq 'probe') { $editionArgs += '--dart-define=LEDGER_PROBE=true' }
 if ($Action -eq 'publish') {
+    if ($Architecture -ne 'android-arm64') { throw 'Distribution builds require -Architecture android-arm64' }
     foreach ($name in @('LEDGER_KEYSTORE','LEDGER_STORE_PASSWORD','LEDGER_KEY_ALIAS','LEDGER_KEY_PASSWORD')) {
         if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name" }
     }
@@ -85,7 +132,7 @@ switch ($Action) {
         flutter test --no-pub --reporter expanded
     }
     'live' {
-        flutter test --no-pub --reporter expanded --dart-define=LEDGER_LIVE_WEATHER=true --dart-define=LEDGER_LIVE_FIAT=true --dart-define=LEDGER_LIVE_COINS=true test/quotes_live_test.dart test/classic_weather_live_test.dart
+        flutter test --no-pub --reporter expanded --dart-define=LEDGER_LIVE_FIAT=true --dart-define=LEDGER_LIVE_COINS=true test/quotes_live_test.dart
     }
     'run' { flutter run -d $DeviceId --debug --no-pub --target=lib/main.dart @editionArgs }
     { $_ -in 'apk', 'probe', 'publish' } {

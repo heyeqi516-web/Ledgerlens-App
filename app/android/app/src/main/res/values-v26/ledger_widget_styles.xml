@@ -1,0 +1,11 @@
+<resources>
+    <style name="LedgerWidgetLabel" parent="LedgerWidgetLabelBase">
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">8dp</item>
+        <item name="android:autoSizeMaxTextSize">15sp</item>
+        <item name="android:autoSizeStepGranularity">1sp</item>
+    </style>
+    <style name="LedgerWidgetAmount" parent="LedgerWidgetAmountBase">
+        <item name="android:autoSizeMaxTextSize">38dp</item>
+    </style>
+</resources>

@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
 import 'package:ledger/main.dart' show Amount, Overview;
@@ -13,6 +15,7 @@ dynamic _owner(WidgetTester t) => t.state(find.byType(Overview));
 
 Future<LedgerBook> _open(WidgetTester t) async {
   await boot(t, classic: true, size: const Size(360, 745));
+  _owner(t).prefs['film'] = true;
   await tap(t, 4);
   return _owner(t).book as LedgerBook;
 }
@@ -70,7 +73,9 @@ void main() {
       await _card(t, 2);
       await _openFilm(t, card);
       expect(find.text(r'≈ $216.83'), findsOneWidget);
-      expect(find.text('¥3,673.50'), findsOneWidget);
+      // The interactive projection now precedes the monthly totals.
+      await _scroll(t, 375);
+      expect(find.text('¥3,673.50').hitTestable(), findsOneWidget);
       await _scroll(t, 1300);
       final voucher = find.byKey(ObjectKey(original));
       expect(
@@ -132,19 +137,53 @@ void main() {
       expect(all.steps.last.entry.settlementId, 'huabei');
       expect((all.steps.length, all.finalBalance), (2, 96460));
       await _card(t, 2);
-      expect(find.textContaining('扣完 1 笔周期账单后余额还够'), findsOneWidget);
+      expect(by('forecast-relative'), findsOneWidget);
+      expect(by('forecast-curve'), findsNothing);
+      expect(find.textContaining('2 笔计划'), findsOneWidget);
       expect(find.textContaining('1,784.60', findRichText: true), findsNothing);
-      expect(t.widget<GestureDetector>(by('forecast')).onTap, isNull);
+      expect(find.textContaining('964.60', findRichText: true), findsNothing);
+      await hit(t, by('forecast'));
+      expect(find.text('计划收支'), findsOneWidget);
+      expect(by('forecast-relative'), findsWidgets);
+      expect(by('g-cash-curve'), findsNothing);
+      expect(find.textContaining('964.60', findRichText: true), findsNothing);
+      await pop(t);
+      await _scroll(t, 0);
       await _openFilm(t, card);
-      expect(find.textContaining('扣完 1 笔周期账单后还剩 ¥1,784.60'), findsOneWidget);
+      expect(by('forecast-relative'), findsNothing);
+      expect(by('forecast-curve'), findsOneWidget);
+      expect(find.textContaining('预计  ¥964.60'), findsOneWidget);
+      expect(find.textContaining('1,784.60', findRichText: true), findsNothing);
       await _scroll(t, 442);
-      expect(find.text('待扣账单'), findsOneWidget);
-      expect(find.text('1 笔'), findsWidgets);
+      expect(find.text('周期账单'), findsOneWidget);
+      final due = find.text('截至下月底 · 1 笔');
+      expect(due, findsOneWidget);
+      await hit(t, due);
+      expect(find.text('支付宝 · 周期账单'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet).last,
+          matching: find.text('中国移动话费'),
+        ),
+        findsOneWidget,
+      );
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
       expect(find.text('全部 3 笔'), findsNothing);
       expect(find.textContaining('黑胶 VIP 年付'), findsNothing);
       await hit(t, by('forecast'));
       expect(find.text('¥964.60'), findsWidgets);
-      expect(find.textContaining('已计入计划中的还款'), findsOneWidget);
+      expect(by('g-cash-curve'), findsOneWidget);
+      expect(by('cash-selected-plan'), findsOneWidget);
+      await t.drag(by('g-cash-curve'), const Offset(-160, 0));
+      await t.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: by('cash-selected-plan'),
+          matching: find.textContaining('中国移动话费'),
+        ),
+        findsOneWidget,
+      );
       await pop(t);
       await _scroll(t, 0);
 
@@ -156,14 +195,60 @@ void main() {
       await hit(t, find.text('完成'));
       expect(book.balance(card.id), 10000);
       expect(book.month(today).sum(Flow.expense), expense);
-      expect(find.textContaining('扣完 1 笔周期账单后还剩 ¥42.00'), findsOneWidget);
+      expect(find.textContaining('最多差  ¥778.00'), findsOneWidget);
       expect(book.forecast(card, end).gap, 77800);
       await hit(t, find.text('贴回膜'));
       expect(find.textContaining('42.00', findRichText: true), findsNothing);
+      expect(find.textContaining('778.00', findRichText: true), findsNothing);
       _owner(t).change(() => _owner(t).hidden = true);
       await t.pumpAndSettle();
       expect(by('forecast'), findsNothing);
       expect(by('peel-支付宝'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'masked forecast pixels cannot reveal the opening balance, even when the path crosses zero',
+    (t) async {
+      final b = await _open(t);
+      final owner = _owner(t);
+      await _card(t, 2);
+      final a = b.usable[2];
+      Future<List<int>> pixels() async {
+        final plot = by('forecast-relative');
+        final size = t.getSize(plot);
+        final painter = t.widget<CustomPaint>(plot).painter!;
+        return (await t.runAsync(() async {
+          final record = ui.PictureRecorder();
+          painter.paint(Canvas(record), size);
+          final image = record.endRecording();
+          final frame = await image.toImage(
+            size.width.ceil(),
+            size.height.ceil(),
+          );
+          image.dispose();
+          final bytes = await frame.toByteData();
+          frame.dispose();
+          return bytes!.buffer.asUint8List();
+        }))!;
+      }
+
+      final normal = await pixels();
+      expect(normal.any((e) => e != 0), isTrue);
+      owner.mutate(() => b.correct(a.id, 10000));
+      await t.pumpAndSettle();
+      expect(b.forecast(a, b.cardBillEnd).gap, 77800);
+      expect(await pixels(), normal);
+      await hit(t, by('forecast'));
+      expect(find.text('最大缺口'), findsOneWidget);
+      expect(find.textContaining('778.00', findRichText: true), findsNothing);
+      expect(find.bySemanticsLabel(RegExp(r'778[.]00|100[.]00')), findsNothing);
+      owner.change(() => owner.hidden = true);
+      await t.pump();
+      expect(by('forecast-relative'), findsNothing);
+      expect(by('g-cash-curve'), findsNothing);
+      expect(find.text('最大缺口'), findsNothing);
       expect(t.takeException(), isNull);
     },
   );
@@ -231,12 +316,15 @@ void main() {
       }
       await t.pumpAndSettle();
       await hit(t, find.text('欠款'));
-      expect(find.text('一共还欠'), findsOneWidget);
+      expect(find.text('待还总额'), findsOneWidget);
       expect(find.textContaining('16,066', findRichText: true), findsWidgets);
       expect(find.textContaining('1月10日还 ¥820'), findsWidgets);
-      expect(find.textContaining('约定 2027年3月1日还清 · 62 天后'), findsOneWidget);
-      expect(find.text('信用卡欠款'), findsOneWidget);
-      expect(find.text('1月18日还款 · 20 天后 · 可用 ¥18,074'), findsOneWidget);
+      expect(find.text('3月1日还清 · 62 天后'), findsOneWidget);
+      final due = find.text('1月18日还款 · 20 天后');
+      final available = find.text('可用 ¥18,074');
+      expect(due, findsOneWidget);
+      expect(available, findsOneWidget);
+      expect(t.getCenter(available).dx, greaterThan(t.getCenter(due).dx));
       expect(t.takeException(), isNull);
     },
   );
@@ -282,7 +370,12 @@ void main() {
       await _scroll(t, 553);
       await hit(t, by('loan-row-huabei'));
       await hit(t, by('repay'));
-      await hit(t, by('payment-full'));
+      final full = find.descendant(
+        of: by('payment-full'),
+        matching: find.text('全额'),
+      );
+      expect(full, findsOneWidget);
+      await hit(t, full);
       await hit(t, by('key-完成'));
       final item = b.records.values.singleWhere(
         (e) => e.settlementId == loan.id && e.day == 0,

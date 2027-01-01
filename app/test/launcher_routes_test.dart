@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:flutter/services.dart' show PlatformException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
@@ -91,6 +94,58 @@ void main() {
     },
   );
 
+  testWidgets('only desktop inputs trigger a digest on save, failures retry', (
+    t,
+  ) async {
+    final channel =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final deliveries = <Json>[];
+    bool fail = false;
+    channel.setMockMethodCallHandler(device, (call) async {
+      if (call.method == 'syncWidgets') {
+        deliveries.add(jsonDecode(call.arguments as String) as Json);
+        if (fail) throw PlatformException(code: 'unavailable');
+      }
+      return null;
+    });
+    addTearDown(() => channel.setMockMethodCallHandler(device, null));
+    final store = _OnDevice();
+    await t.pumpWidget(Ledger(library: store));
+    await t.pumpAndSettle();
+    final dynamic owner = t.state(find.byType(Overview, skipOffstage: false));
+    Future<void> save() async {
+      expect(await owner.persist(), isTrue);
+      await t.pumpAndSettle();
+    }
+
+    expect(deliveries, isNotEmpty);
+    deliveries.clear();
+    store.book.options['questions'] = <Json>[];
+    await save();
+    store.preferences['pool'] = true;
+    await save();
+    expect(deliveries, isEmpty);
+    store.preferences[BudgetCycle.preference] = 'week';
+    await save();
+    expect(deliveries.single['weekly'], true);
+    store.book.touch();
+    await save();
+    expect(deliveries, hasLength(2));
+    fail = true;
+    store.preferences['widget.show.sample'] = false;
+    await save();
+    expect(deliveries.last['masked'], true);
+    fail = false;
+    await save();
+    await save();
+    expect(deliveries, hasLength(4));
+    expect(deliveries.last.containsKey('days'), false);
+    owner.syncPlatform();
+    await t.pumpAndSettle();
+    expect(deliveries, hasLength(5));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'F42 F57 desktop routes leave read-only pages but keep unfinished edits',
     (t) async {
@@ -126,7 +181,11 @@ void main() {
       expect(find.byKey(const Key('confirm-due')), findsOneWidget);
       await launch('plans');
       expect(find.byKey(const Key('confirm-due')), findsNothing);
-      expect(find.textContaining('18 个在扣'), findsOneWidget);
+      expect(find.text('月均固定支出 · 18 项'), findsOneWidget);
+      await launch('budget');
+      expect(find.byKey(const Key('budget-detail')), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
       await launch('report');
       expect(find.byKey(const Key('classic-prev')), findsOneWidget);
       await t.tap(find.byKey(const Key('classic-prev')));
@@ -142,7 +201,7 @@ void main() {
       await launch('add');
       expect(find.byKey(const Key('merchant')), findsOneWidget);
       await press(t, '71+6');
-      for (final action in ['report', 'home', 'add', 'plans']) {
+      for (final action in ['report', 'home', 'add', 'plans', 'budget']) {
         await launch(action);
         expect(find.text('71 + 6'), findsOneWidget);
         expect(find.byKey(const Key('merchant')), findsOneWidget);

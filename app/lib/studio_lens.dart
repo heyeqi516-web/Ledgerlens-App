@@ -71,7 +71,8 @@ class _DatePinch extends _DateDrag {
 
 const _lensSpring = SpringDescription(mass: 1, stiffness: 338, damping: 34);
 const _dateTolerance = Tolerance(distance: .0015, velocity: .019);
-int _moveDate(int day, int level, int delta) {
+int _moveDate(int day, int level, int delta, int preferredDay) {
+  if (delta == 0) return day;
   if (level == 2) return (day + delta).clamp(firstDay, lastDay);
   final d = dateAt(day);
   final target = DateTime(
@@ -79,13 +80,15 @@ int _moveDate(int day, int level, int delta) {
     d.month + (level == 1 ? delta : 0),
   );
   final count = DateTime(target.year, target.month + 1, 0).day;
-  return dayOffset(DateTime(target.year, target.month, math.min(count, d.day)))
-      .clamp(firstDay, lastDay);
+  return dayOffset(
+    DateTime(target.year, target.month, math.min(count, preferredDay)),
+  ).clamp(firstDay, lastDay);
 }
 
 class _StudioLens extends StatefulWidget {
   const _StudioLens({
     required this.day,
+    required this.preferredDay,
     required this.level,
     required this.frame,
     required this.selection,
@@ -96,14 +99,13 @@ class _StudioLens extends StatefulWidget {
     required this.beginRange,
     required this.previewRange,
     required this.endRange,
-    required this.ambient,
     required this.month,
     required this.grid,
     required this.host,
     required this.reduce,
     super.key,
   });
-  final int day, level;
+  final int day, level, preferredDay;
   final DateTime frame;
   final bool selection, reduce;
   final DaySpan? span;
@@ -111,7 +113,7 @@ class _StudioLens extends StatefulWidget {
   final _DatePlate grid;
   final ValueChanged<int> choose, move, beginRange, previewRange;
   final void Function(int, int) show;
-  final ValueChanged<bool> endRange, ambient;
+  final ValueChanged<bool> endRange;
   final _MonthLedger Function(int) month;
   @override
   State<_StudioLens> createState() => _StudioLensState();
@@ -145,6 +147,7 @@ class _StudioLensState extends State<_StudioLens>
   bool pinch = false, rangeDrag = false, sliding = false;
   double sourceZoom = 1,
       wantedZoom = 1,
+      grip = 0,
       initialGap = 1,
       startingHeight = 0,
       originShift = 0;
@@ -251,12 +254,14 @@ class _StudioLensState extends State<_StudioLens>
       phase.value = value;
       return;
     }
+    final velocity = phase.velocity;
     phase.animateWith(
       SpringSimulation(
         _lensSpring,
         phase.value,
         value,
-        phase.isAnimating ? phase.velocity.clamp(-3.0, 3.0) : 0,
+        // A quick reversal must not move further towards the old target.
+        velocity * (value - phase.value) > 0 ? velocity.clamp(-3.0, 3.0) : 0,
         snapToEnd: true,
         tolerance: _dateTolerance,
       ),
@@ -271,9 +276,26 @@ class _StudioLensState extends State<_StudioLens>
     return Offset.lerp(grid.cell(f, d).center, grid.detail.center, at - 1)!;
   }
 
+  double get hold => 1 - Curves.easeOutCubic.transform(travel.value);
+
+  // Use the same geometry to paint and to catch a moving calendar with two
+  // fingers. The previous pinch may still be releasing its focal offset.
+  double lensHeight(int d, double at, double held) {
+    var height = grid.height(monthOf(d), at);
+    if (shift.value.abs() > .0001 && at == 1 && held == 0) {
+      final other = retiring ?? stepFor(shift.value > 0 ? -1 : 1);
+      final target = grid.height(monthOf(other), at);
+      height += (target - height) * shift.value.abs().clamp(0.0, 1.0);
+    }
+    return height + (startingHeight - height) * held;
+  }
+
   void startPinch(Offset focus, double gap) {
     if (!available) return;
     if (rangeDrag) stopRange(true);
+    final held = hold;
+    final height = lensHeight(focused ?? widget.day, phase.value, held);
+    final carried = pull * held;
     final dx = shift.value * grid.width;
     final step = -shift.value.sign.toInt();
     final neighbour = retiring ?? stepFor(step);
@@ -281,11 +303,11 @@ class _StudioLensState extends State<_StudioLens>
     if (widget.selection) return;
     // A date may already have moved under the second finger. Hit-test
     // the page as drawn and carry that offset into the first pinch frame.
-    final x = focus.dx - dx;
+    final x = focus.dx - dx - carried.dx;
     final movingIn = neighbour != widget.day && (x < 0 || x >= grid.width);
     final point = movingIn ? neighbour : widget.day;
     final page = monthOf(point);
-    final origin = Offset(dx + (movingIn ? step * grid.width : 0), 0);
+    final origin = Offset(dx + (movingIn ? step * grid.width : 0), 0) + carried;
     final local = focus - origin;
     shift.value = 0;
     phase.stop();
@@ -293,22 +315,19 @@ class _StudioLensState extends State<_StudioLens>
     sourceZoom = phase.value;
     wantedZoom = sourceZoom;
     initialGap = gap;
-    final d = switch (widget.level) {
-      0 => grid.miniAt(page.year, local),
-      1 => grid.dayAt(page, local, clamp: true) ?? point,
-      _ => point,
-    };
+    grip = held > 0 ? grip * held : (sourceZoom <= 1.01 ? 1 : 0);
+    final d =
+        focused ??
+        switch (widget.level) {
+          0 => grid.miniAt(page.year, local),
+          1 => grid.dayAt(page, local, clamp: true) ?? point,
+          _ => point,
+        };
     focused = d;
     anchor = spot(d, sourceZoom) - local;
-    startingHeight = grid.height(first, sourceZoom);
-    if (step != 0 && sourceZoom == 1) {
-      final otherHeight = grid.height(monthOf(neighbour), sourceZoom);
-      startingHeight +=
-          (otherHeight - startingHeight) * unit(dx.abs() / grid.width);
-    }
+    startingHeight = height;
     pull = origin;
     pinch = true;
-    widget.ambient(true);
     travel.value = 0;
   }
 
@@ -356,10 +375,10 @@ class _StudioLensState extends State<_StudioLens>
     } else {
       travel.forward(from: 0);
     }
-    widget.ambient(false);
   }
 
-  int stepFor(int direction) => _moveDate(widget.day, widget.level, direction);
+  int stepFor(int direction) =>
+      _moveDate(widget.day, widget.level, direction, widget.preferredDay);
   void springBack(double velocity) {
     if (widget.reduce || shift.value.abs() < .002) {
       shift.value = 0;
@@ -381,7 +400,6 @@ class _StudioLensState extends State<_StudioLens>
   void slide(DragStartDetails d) {
     if (!available || pinch || rangeDrag) return;
     sliding = true;
-    widget.ambient(true);
     phase.value = widget.level.toDouble();
     travel.value = 1;
     shift.stop();
@@ -417,7 +435,6 @@ class _StudioLensState extends State<_StudioLens>
       widget.move(dir);
     }
     springBack(v);
-    widget.ambient(false);
   }
 
   void longPress(LongPressStartDetails d) {
@@ -426,7 +443,6 @@ class _StudioLensState extends State<_StudioLens>
     if (day == null) return;
     rangeDrag = true;
     shift.value = 0;
-    widget.ambient(true);
     widget.beginRange(day);
   }
 
@@ -463,7 +479,6 @@ class _StudioLensState extends State<_StudioLens>
     edge = 0;
     edgeTimer?.cancel();
     widget.endRange(cancelled);
-    widget.ambient(false);
   }
 
   void tap(Offset p) {
@@ -505,7 +520,17 @@ class _StudioLensState extends State<_StudioLens>
       labels.clear();
       masked = host.hidden;
     }
-    final ink = _DateInk(context, labels, host.hidden, host.book.base);
+    final surface = host.calendarPool
+        ? context.dependOnInheritedWidgetOfExactType<_WaterScope>()?.surface
+        : null;
+    final ink = _DateInk(
+      context,
+      labels,
+      host.hidden,
+      host.book.base,
+      onWater: surface != null,
+    );
+    final numbers = host.stats.forBook(host.book);
     return RawGestureDetector(
       excludeFromSemantics: true,
       gestures: <Type, GestureRecognizerFactory>{
@@ -552,31 +577,23 @@ class _StudioLensState extends State<_StudioLens>
               builder: (context, _) {
                 final d = focused ?? widget.day;
                 final at = phase.value;
-                final anchor = 1 - Curves.easeOutCubic.transform(travel.value);
-                var height = grid.height(monthOf(d), at);
-                // A five-row month and a six-row month share the same
-                // sliding edge. Keep the tickets below that edge attached
-                // before and after the selected month changes.
-                if (shift.value.abs() > .0001 && at == 1 && anchor == 0) {
-                  final other = retiring ?? stepFor(shift.value > 0 ? -1 : 1);
-                  final target = grid.height(monthOf(other), at);
-                  height +=
-                      (target - height) * shift.value.abs().clamp(0.0, 1.0);
-                }
-                final paintHeight = height + (startingHeight - height) * anchor;
+                final held = hold;
+                final paintHeight = lensHeight(d, at, held);
                 return CustomPaint(
                   size: Size(grid.width, paintHeight),
                   painter: _DateAtlasPaint(
+                    surface: surface,
                     grid: grid,
                     ink: ink,
                     month: widget.month,
-                    numbers: host.stats.forBook(host.book),
+                    numbers: numbers,
                     day: d,
+                    preferredDay: widget.preferredDay,
                     level: at,
                     shift: shift.value,
                     retiring: retiring,
-                    offset: pull * anchor,
-                    holding: sourceZoom <= 1.01 ? anchor : 0,
+                    offset: pull * held,
+                    holding: grip * held,
                     previous: oldDay,
                     halo: Curves.easeOutCubic.transform(halo.value),
                     selecting: widget.selection,
@@ -597,11 +614,13 @@ class _StudioLensState extends State<_StudioLens>
 
 class _DateAtlasPaint extends CustomPainter {
   _DateAtlasPaint({
+    this.surface,
     required this.grid,
     required this.ink,
     required this.month,
     required this.numbers,
     required this.day,
+    required this.preferredDay,
     required this.level,
     required this.shift,
     required this.retiring,
@@ -614,12 +633,13 @@ class _DateAtlasPaint extends CustomPainter {
     required this.open,
     required this.paintHeight,
     this.holding = 0,
-  });
+  }) : super(repaint: surface);
+  final _WaterSurface? surface;
   final _DatePlate grid;
   final _DateInk ink;
   final _MonthLedger Function(int) month;
   final SpendingIndex numbers;
-  final int day;
+  final int day, preferredDay;
   final double level, shift, halo, paintHeight, holding;
   final int? retiring, previous;
   final Offset offset;
@@ -634,7 +654,8 @@ class _DateAtlasPaint extends CustomPainter {
     c.clipRect(Offset.zero & size);
     if (shift.abs() > .002) {
       final dir = shift > 0 ? -1 : 1;
-      final other = retiring ?? _moveDate(day, level.round(), dir);
+      final other =
+          retiring ?? _moveDate(day, level.round(), dir, preferredDay);
       if (other != day) {
         c.save();
         c.translate((shift + dir) * grid.width, 0);
@@ -656,7 +677,9 @@ class _DateAtlasPaint extends CustomPainter {
     if (zoom > .004 && (zoom < 1.9999 || holding > .53)) {
       monthly(c, first, monthData, anchor, zoom, current);
     }
-    if (zoom > 1.001) detail(c, anchor, zoom - 1);
+    // monthly() hands the chosen tile to detail() for every zoom above 1.
+    // A separate epsilon here would leave a transparent frame on return.
+    if (zoom > 1) detail(c, anchor, zoom - 1);
   }
 
   void annual(Canvas c, DateTime first, _MonthLedger selected, double z) {
@@ -715,7 +738,7 @@ class _DateAtlasPaint extends CustomPainter {
           final selectedDay = data.base + j == day;
           final dense = !ink.hidden && tile.posted;
           final due = !ink.hidden && tile.pendingDay;
-          final magnitude = peak <= 0 ? 0.0 : math.sqrt(tile.paid / peak);
+          final magnitude = tile.intensity(peak);
           final r = math.min(dot.height * .39, dot.width * .34);
           pen
             ..strokeWidth = 1.2
@@ -736,13 +759,25 @@ class _DateAtlasPaint extends CustomPainter {
               : dense
               ? .5 + .5 * magnitude
               : .135;
+          if (dense && !selectedDay && tile.paid <= 0) {
+            // Match the legend without relying on the green tint alone.
+            c.drawLine(
+              dot.center - Offset(r * .84, 0),
+              dot.center + Offset(r * .84, 0),
+              pen
+                ..strokeWidth = r * .7
+                ..strokeCap = StrokeCap.round
+                ..color = pigment.withValues(alpha: alpha * a),
+            );
+            continue;
+          }
           c.drawCircle(
             dot.center,
             r *
                 (selectedDay
                     ? 1.24
                     : dense
-                    ? .95
+                    ? .81 + .25 * magnitude
                     : .72),
             pen..color = pigment.withValues(alpha: alpha * a),
           );
@@ -786,12 +821,16 @@ class _DateAtlasPaint extends CustomPainter {
   ) {
     final opening = unit(z);
     final deep = unit(z - 1);
-    final mid = grid.cell(first, focused);
+    final skip = (first.weekday - grid.weekStart) % 7;
+    final mid = grid.cellAt(skip + focused - data.base);
     final focus = Rect.lerp(mid, grid.detail, deep)!;
     // The surrounding dates stay legible when the gesture pauses. Their
     // group expands gently while the selected tile comes to the foreground.
     final reveal =
         unit((opening - .235) * 2.76) * unit(1 - deep * (1.43 - holding * .83));
+    // From this point the selected date is painted entirely by detail().
+    // Hidden neighbours no longer need geometry or glyphs as the spring settles.
+    if (z > 1 && reveal < .04) return;
     final n = data.days.length;
     if (reveal > .01) {
       ink.weekdays(
@@ -824,9 +863,28 @@ class _DateAtlasPaint extends CustomPainter {
         Paint()..color = ink.end.withValues(alpha: .29 * (1 - halo)),
       );
     }
+    // Both pages share the clip. Skip tiles that are completely outside it
+    // before shaping text or applying a water transform. Leave a guard for
+    // the strongest wave and for a selected tile's underline.
+    final translation = activePage
+        ? offset + Offset(shift * grid.width, 0)
+        : Offset((shift - shift.sign) * grid.width, 0);
+    final visible = Rect.fromLTWH(
+      -translation.dx,
+      -translation.dy,
+      grid.width,
+      paintHeight,
+    ).inflate(8);
+    final poolSize = Size(
+      grid.width + _waterInset.horizontal,
+      paintHeight + _waterInset.vertical,
+    );
+    final water = surface;
+    final refract = water != null && water.rings.isNotEmpty && range == null;
     for (var i = 0; i < n; i++) {
       final d = data.base + i;
-      final cell = grid.cell(first, d);
+      final cell = grid.cellAt(skip + i);
+      if (z == 1 && !cell.overlaps(visible)) continue;
       final values = data.days[i];
       Rect box = cell;
       if (z < 1) {
@@ -858,12 +916,35 @@ class _DateAtlasPaint extends CustomPainter {
           width: cell.width,
           height: cell.height,
         );
-        if (reveal < .04 ||
-            box.left + offset.dx >= grid.width ||
+        if (box.left + offset.dx >= grid.width ||
             box.right + offset.dx <= 0 ||
             box.bottom + offset.dy <= 0 ||
             box.top + offset.dy > paintHeight) {
           continue;
+        }
+      }
+      var transformed = false;
+      if (refract) {
+        final center = box.center;
+        final delta = water.refraction(
+          center + _waterInset.topLeft + translation,
+          poolSize,
+        );
+        // Keep small displacements as ordinary translations. Rotating
+        // nearly still text loses the engine's reusable glyph positions.
+        if (delta.distanceSquared < .25) {
+          box = box.shift(delta);
+        } else {
+          transformed = true;
+          c.save();
+          c.translate(center.dx + delta.dx, center.dy + delta.dy);
+          final strength = unit((delta.distanceSquared - .25) * .8);
+          c.rotate(delta.dx * .013 * strength);
+          c.scale(
+            1 + .013 * delta.dx * strength,
+            1 + .011 * delta.dy * strength,
+          );
+          c.translate(-center.dx, -center.dy);
         }
       }
       ink.date(
@@ -878,6 +959,7 @@ class _DateAtlasPaint extends CustomPainter {
         reveal: z < 1 ? unit(reveal * 2.25) : reveal,
         grow: z < 1 ? .38 + .62 * reveal : .87 + .13 * reveal,
       );
+      if (transformed) c.restore();
     }
   }
 
@@ -916,7 +998,13 @@ class _DateAtlasPaint extends CustomPainter {
         false,
       );
     }
-    c.drawRRect(shape, Paint()..color = ink.wash);
+    c.drawRRect(
+      shape,
+      Paint()
+        ..color = ink.onWater
+            ? ink.wash.withValues(alpha: 1 - .78 * v1)
+            : ink.wash,
+    );
     final resting = box.topLeft + const Offset(37, 34);
     final hero = Offset.lerp(box.center, resting, v1)!;
     final x = hero - Offset(0, (ink.hidden ? 0 : 7.0) * (1 - v1) + 6 * touched);
@@ -943,7 +1031,7 @@ class _DateAtlasPaint extends CustomPainter {
     );
     if (!ink.hidden && v1 < .44) {
       final paid = tile.paid, earned = tile.earned;
-      final brief = paid > 0
+      final brief = tile.showExpense
           ? ink._brief(paid)
           : earned > 0
           ? '+${ink._brief(earned)}'
@@ -953,7 +1041,7 @@ class _DateAtlasPaint extends CustomPainter {
           ? brief
           : brief.isEmpty
           ? week(date)
-          : '${paid > 0 ? '支出' : '收入'} ${cash(paid > 0 ? paid : earned, ink.unitCode)}';
+          : '${tile.showExpense ? tile.expenseLabel : '收入'} ${cash(tile.showExpense ? paid : earned, ink.unitCode)}';
       ink.label(
         c,
         code,
@@ -998,8 +1086,13 @@ class _DateAtlasPaint extends CustomPainter {
     }
     if (v1 <= .74) return;
     final ribbon = (unit((v1 - .74) / .26) * 8).round() / 8;
+    if (ribbon == 0) return;
     final start = d - (date.weekday - grid.weekStart) % 7;
     final bottom = box.bottom;
+    // The ribbon is small, but an offscreen layer still forces a render
+    // pass on mobile GPUs. Draw at the same opacity stops as the captions.
+    Color fade(Color color) =>
+        ribbon == 1 ? color : color.withValues(alpha: color.a * ribbon);
     for (int i = 0; i < 7; i++) {
       final pos = Offset((i + .5) * grid.column, bottom - 23);
       final chosen = d == start + i;
@@ -1015,10 +1108,7 @@ class _DateAtlasPaint extends CustomPainter {
             ),
             const Radius.circular(15),
           ),
-          Paint()
-            ..color = (ink.dark ? ink.quiet : Colors.white).withValues(
-              alpha: ribbon,
-            ),
+          Paint()..color = fade(ink.dark ? ink.quiet : Colors.white),
         );
       }
       ink.label(
@@ -1026,15 +1116,22 @@ class _DateAtlasPaint extends CustomPainter {
         '${k.day}',
         pos + const Offset(0, 2.7),
         15,
-        (chosen ? ink.blue : ink.text).withValues(alpha: ribbon),
+        fade(chosen ? ink.blue : ink.text),
         weight: strong,
       );
+      final isToday = start + i == 0;
       ink.label(
         c,
-        '一二三四五六日'[k.weekday - 1],
+        isToday ? '今' : '一二三四五六日'[k.weekday - 1],
         pos - const Offset(0, 18),
         11.6,
-        (chosen ? ink.blue : ink.muted).withValues(alpha: ribbon),
+        fade(
+          isToday
+              ? ink.coral
+              : chosen
+              ? ink.blue
+              : ink.muted,
+        ),
       );
     }
   }
@@ -1092,7 +1189,7 @@ class _DateAtlasPaint extends CustomPainter {
         final d = data.base + i, b = data.days[i];
         final summary = ink.hidden
             ? ''
-            : '${b.paid > 0 ? '，支出 ${cash(b.paid, ink.unitCode)}' : ''}${b.earned > 0 ? '，收入 ${cash(b.earned, ink.unitCode)}' : ''}${b.pending.isNotEmpty ? '，有待办' : ''}${b.terms.isNotEmpty ? '，还款日' : ''}';
+            : '${b.showExpense ? '，${b.expenseLabel} ${cash(b.paid, ink.unitCode)}' : ''}${b.earned > 0 ? '，收入 ${cash(b.earned, ink.unitCode)}' : ''}${b.transfer ? '，有转账' : ''}${b.pending.isNotEmpty ? '，有待办' : ''}${b.terms.isNotEmpty ? '，还款日' : ''}';
         button(
           grid.cell(first, d),
           '${shortDate(dateAt(d))}${d == 0 ? '，今天' : ''}$summary',
@@ -1112,7 +1209,7 @@ class _DateAtlasPaint extends CustomPainter {
             grid.column,
             59,
           ),
-          '${shortDate(dateAt(d))} ${week(dateAt(d))}',
+          '${shortDate(dateAt(d))} ${week(dateAt(d))}${d == 0 ? '，今天' : ''}',
           d == day,
           () => open(d, 2),
         );

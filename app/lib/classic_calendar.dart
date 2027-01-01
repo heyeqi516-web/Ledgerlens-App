@@ -1,50 +1,5 @@
 part of 'main.dart';
 
-// Compiled programs are immutable. A live pool exclusively owns its shader,
-// including the float buffer, and releases it when drained or unmounted.
-ui.FragmentProgram? _poolProgram;
-Future<void>? _poolWarmup;
-Future<void> _prewarmCalendarShader() => _poolWarmup ??= _loadCalendarProgram();
-
-Future<void> _loadCalendarProgram() async {
-  try {
-    _poolProgram = await ui.FragmentProgram.fromAsset('shaders/pool.frag');
-  } catch (_) {
-    // Desktop and software backends can draw the waterline in Dart.
-  }
-}
-
-// Loading a program does not guarantee the driver has drawn it yet. Exercise
-// this one material on a small disposable surface after the first receipt.
-Future<void> _warmPoolSurface() async {
-  await _prewarmCalendarShader();
-  final program = _poolProgram;
-  if (program == null) return;
-  ui.FragmentShader? effect;
-  ui.Picture? probe;
-  try {
-    effect = program.fragmentShader()
-      ..setFloat(0, 16)
-      ..setFloat(1, 16)
-      ..setFloat(2, 0)
-      ..setFloat(3, 1)
-      ..setFloat(4, 0)
-      ..setFloat(5, 1);
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder)
-        .drawRect(const Rect.fromLTWH(0, 0, 16, 16), Paint()..shader = effect);
-    probe = recorder.endRecording();
-    (await probe.toImage(16, 16)).dispose();
-  } catch (_) {
-    // Warming a surface is optional and must not affect future pool paints.
-  } finally {
-    probe?.dispose();
-    effect?.dispose();
-  }
-}
-
-Future<void>? _firstPoolPaint;
-
 extension _ClassicCalendar on _OverviewState {
   Widget classicCalendar(Animation<double> transition) =>
       _CalendarLedger(this, transition);
@@ -151,11 +106,10 @@ class _CalendarLedgerState extends State<_CalendarLedger>
   _OverviewState get owner => widget.owner;
   _CalendarSelection get selected => owner.calendar;
   bool get reduced => owner.reduce;
-  bool get still => reduced || saving;
+  bool get still => reduced || owner.powerSave.value != false;
   bool tracking = false, sizing = false, showingDay = false;
   final scene = GlobalKey();
   final shadows = _DayShadows();
-  final frame = ValueNotifier<int>(0);
   final monthInk = <int, ui.Image>{};
   (TextStyle, TextDirection, Locale?)? inkStyle;
   Timer? warmTick;
@@ -218,20 +172,11 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     });
   }
 
-  Timer? clock;
-  bool ambient = false, pumping = false;
-  // A retained tab only needs to mute clocks. Depending on TickerMode in
-  // build would reconstruct the whole page on every change of tab.
   late var mode = TickerMode.getValuesNotifier(context);
-  bool queryPowerOnShow = true;
 
-  // Only the background clock yields to a tab fade. Date gestures, drain
-  // controls and their animations must remain live throughout the transition.
   void tabStatus(AnimationStatus status) {
     if (status == AnimationStatus.completed) {
       updateVisibility();
-    } else {
-      syncClock(false);
     }
   }
 
@@ -239,37 +184,18 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     if (mode.value.enabled && active && widget.transition.isCompleted) {
       trackScroll();
       prepareAdjacent();
-      if (queryPowerOnShow) {
-        queryPowerOnShow = false;
-        readPower();
-      }
     }
-    resumeAmbient();
-  }
-
-  void waterMotion(bool moving) {
-    if (pumping == moving) return;
-    pumping = moving;
-    resumeAmbient();
   }
 
   final scrolling = <Axis>{};
   int? swipeDay, lastDetent;
-  void resumeAmbient() {
-    syncClock(
-      ambient &&
-          mode.value.enabled &&
-          widget.transition.isCompleted &&
-          !pumping &&
-          pointers.isEmpty &&
-          scrolling.isEmpty &&
-          active &&
-          !outside,
-    );
-  }
-
+  // Paging through a short month must not destroy an explicitly chosen day.
+  // A new tap or a date supplied by another page establishes a fresh anchor.
+  int? _pageFocus, _preferredDay;
+  int get pageFocus => _pageFocus == selected.day && _preferredDay != null
+      ? _preferredDay!
+      : selected.date.day;
   bool onScroll(ScrollNotification notice) {
-    // Keep the ambient phase out of the way of touch and ballistic scrolls.
     if (notice is ScrollStartNotification) {
       warmTick?.cancel();
       scrolling.add(notice.metrics.axis);
@@ -278,7 +204,6 @@ class _CalendarLedgerState extends State<_CalendarLedger>
         swipeDay = selected.day;
         lastDetent = null;
       }
-      syncClock(false);
     } else if (notice is ScrollEndNotification) {
       scrolling.remove(notice.metrics.axis);
       if (scrolling.isEmpty) prepareAdjacent();
@@ -286,32 +211,16 @@ class _CalendarLedgerState extends State<_CalendarLedger>
         swipeDay = null;
         lastDetent = null;
       }
-      resumeAmbient();
     }
     return false;
   }
 
-  // Rain, water and date refraction share a 24 fps phase. No display-rate
-  // ticker remains active for static skies, an empty pool or a hidden page.
-  void syncClock(bool running) {
-    if (!running) {
-      clock?.cancel();
-      clock = null;
-      return;
-    }
-    if (clock != null) return;
-    final initial = frame.value;
-    clock = Timer.periodic(const Duration(microseconds: 41667), (timer) {
-      frame.value = (initial + timer.tick) % 432;
-    });
-  }
-
-  bool saving = false, active = true, outside = false;
-  int powerQuery = 0;
+  bool active = true, outside = false;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    owner.powerSave.addListener(powerChanged);
     owner.pages[1]!.addListener(trackScroll);
     widget.transition.addStatusListener(tabStatus);
     mode.addListener(updateVisibility);
@@ -329,7 +238,6 @@ class _CalendarLedgerState extends State<_CalendarLedger>
   @override
   void deactivate() {
     mode.removeListener(updateVisibility);
-    syncClock(false);
     super.deactivate();
   }
 
@@ -349,26 +257,22 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     });
   }
 
-  Future<void> readPower() async {
-    final ticket = ++powerQuery;
-    try {
-      final on = await device.invokeMethod<bool>('powerSave') == true;
-      if (mounted && ticket == powerQuery && saving != on) {
-        setState(() => saving = on);
-      }
-    } catch (_) {
-      /* Desktop and test bindings do not provide power state. */
+  void powerChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (still) {
+      warmTick?.cancel();
+      earlyMonth?.cancel();
+    } else {
+      updateVisibility();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final on = state == AppLifecycleState.resumed;
-    if (on) {
-      queryPowerOnShow = true;
-    } else {
+    if (!on) {
       warmTick?.cancel();
-      syncClock(false);
       earlyMonth?.cancel();
       pointers.clear();
       scrolling.clear();
@@ -380,8 +284,12 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     if (mounted && on) updateVisibility();
   }
 
-  void editSelection(VoidCallback action) {
-    if (mounted) setState(action);
+  void editSelection(VoidCallback action, {bool paging = false}) {
+    if (!mounted) return;
+    final anchor = paging && selected.level != 2 ? pageFocus : null;
+    setState(action);
+    _pageFocus = selected.day;
+    _preferredDay = anchor;
   }
 
   int get index => _monthNumber(selected.date);
@@ -404,15 +312,14 @@ class _CalendarLedgerState extends State<_CalendarLedger>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    owner.powerSave.removeListener(powerChanged);
     owner.pages[1]!.removeListener(trackScroll);
     widget.transition.removeStatusListener(tabStatus);
-    clock?.cancel();
     warmTick?.cancel();
     for (final image in monthInk.values) {
       image.dispose();
     }
     shadows.dispose();
-    frame.dispose();
     dayChange.dispose();
     monthChange.dispose();
     pages.dispose();
@@ -539,7 +446,6 @@ class _CalendarLedgerState extends State<_CalendarLedger>
 
   void watchDown(PointerDownEvent e) {
     pointers.add(e.pointer);
-    syncClock(false);
     if (pointers.length == 2) {
       earlyMonth?.cancel();
       setState(() => sizing = true);
@@ -549,7 +455,6 @@ class _CalendarLedgerState extends State<_CalendarLedger>
 
   void watchEnd(int id) {
     pointers.remove(id);
-    resumeAmbient();
     if (pointers.isNotEmpty || !sizing) return;
     // Tap recognizers run after Listener.onPointerUp. Keep both fingers
     // blocked until those callbacks have drained.
@@ -558,51 +463,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     });
   }
 
-  Widget weatherPill(Json? data, Sky? sky) {
-    final preview = owner.previewing;
-    final enabled = owner.online.enabled(Online.weather);
-    if (!preview && !enabled) return const SizedBox.shrink();
-    final name = data?['place']?['name'];
-    final degrees = data?['current']?['temperature_2m'];
-    final label = preview
-        ? '预览 · ${sky!.name}'
-        : name != null && degrees is num
-        ? '${degrees.round()}° · $name'
-        : '选择城市';
-    return GestureDetector(
-      key: const Key('weather-open'),
-      behavior: HitTestBehavior.opaque,
-      onTap: owner.weatherPage,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        height: 30,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: .15),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withValues(alpha: .22)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              sky?.icon ?? Icons.place_outlined,
-              size: 15,
-              color: Colors.white,
-            ),
-            const SizedBox(width: 5),
-            Flexible(
-              child: fitText(
-                label,
-                type(13, weight: strong, color: Colors.white),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget header(Json? data, Sky? sky) {
+  Widget header() {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onHorizontalDragStart: (_) => drag = 0,
@@ -672,7 +533,6 @@ class _CalendarLedgerState extends State<_CalendarLedger>
             const SizedBox(height: 9),
             ListenableBuilder(
               listenable: monthChange,
-              child: weatherPill(data, sky),
               builder: (_, trailing) {
                 final period = Period.month.at(selected.day);
                 return _LedgerSummary(
@@ -693,7 +553,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     );
   }
 
-  Widget pool() {
+  Widget monthPanel() {
     final book = owner.book;
     final start = book.weekStart;
     return LayoutBuilder(
@@ -744,16 +604,11 @@ class _CalendarLedgerState extends State<_CalendarLedger>
             ),
           ),
         );
-        return _CalendarPool(
-          step: actualStep,
-          frame: frame,
-          enabled: owner.prefs['pool'] == true,
-          reduce: still,
-          onMotion: waterMotion,
-          toggle: () {
-            owner.tick();
-            owner.setPreference('pool', owner.prefs['pool'] != true);
-          },
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: ctx.surface,
+            borderRadius: BorderRadius.circular(23),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -820,20 +675,15 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     );
   }
 
-  Widget heading(Entries entries, Json? data) {
+  Widget heading(Entries entries) {
     final date = selected.date;
     final ledger = owner.book;
-    final prices = owner.stats
-        .forBook(ledger)
-        .coverage(DaySpan(selected.day, selected.day));
-    final paid = ledger.postedTotal(
-          entries.where((e) => e.flow == Flow.expense),
-        ),
-        earned = ledger.postedTotal(entries.where((e) => e.income));
+    final index = owner.stats.forBook(ledger);
+    final span = DaySpan(selected.day, selected.day);
+    final prices = index.coverage(span);
+    final paid = index.sum(span, 0), earned = index.sum(span, 1);
     final label =
         '${shortDate(date)} ${week(date)}${selected.day == 0 ? ' · 今天' : ''}';
-    final at = data == null ? -1 : (data['time'] as List).indexOf(stamp(date));
-    final hasForecast = data != null && at >= 0;
     String amount(int n) => owner.hidden ? '••••' : cash(n, ledger.base);
     Widget money(String title, int value) => Text.rich(
       TextSpan(
@@ -848,18 +698,19 @@ class _CalendarLedgerState extends State<_CalendarLedger>
       ),
       maxLines: 1,
     );
+    final refunds = entries.any((e) => e.isRefund);
+    final hasExpense = paid != 0 || refunds;
+    final split = hasExpense && earned > 0;
     final values = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (paid > 0) money('支出', paid),
-        if (paid > 0 && earned > 0) const SizedBox(width: 14),
+        if (hasExpense) money(refunds ? '净支出' : '支出', paid),
+        if (split) const SizedBox(width: 14),
         if (earned > 0) money('收入', earned),
       ],
     );
-    final both = paid > 0 && earned > 0;
-    final split = hasForecast || both;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 24, 22, 9),
+      padding: EdgeInsets.fromLTRB(22, split ? 24 : 12, 22, split ? 9 : 0),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => openDay(selected.day),
@@ -868,7 +719,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              height: 27,
+              height: split ? 27 : 48,
               child: Row(
                 children: [
                   Flexible(
@@ -879,23 +730,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
                       alignment: Alignment.centerLeft,
                     ),
                   ),
-                  if (hasForecast) ...[
-                    const SizedBox(width: 10),
-                    Icon(
-                      Sky.decode(data['weather_code'][at]).icon,
-                      size: 15,
-                      color: const Color(0xff548ec5),
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      flex: 2,
-                      child: fitText(
-                        '${data['temperature_2m_min'][at].round()}°/${data['temperature_2m_max'][at].round()}°',
-                        type(12, color: context.secondary),
-                        alignment: Alignment.centerLeft,
-                      ),
-                    ),
-                  ] else if (!split) ...[
+                  if (!split) ...[
                     const SizedBox(width: 10),
                     Expanded(
                       flex: 5,
@@ -909,7 +744,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
                 ],
               ),
             ),
-            if (split && (paid > 0 || earned > 0))
+            if (split)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: SizedBox(
@@ -938,7 +773,9 @@ class _CalendarLedgerState extends State<_CalendarLedger>
   Widget emptyDay(int day) {
     final canPost = day <= 0;
     final text = Text(
-      canPost ? '这天还没有记账' : '这天没有待扣账单',
+      canPost
+          ? (context.english ? 'No entries this day' : '这天还没有记账')
+          : (context.english ? 'No recurring bills this day' : '这天没有周期账单'),
       style: type(14.5, color: context.secondary),
     );
     final content = Container(
@@ -988,6 +825,14 @@ class _CalendarLedgerState extends State<_CalendarLedger>
   Widget scheduled(Entry bill, {required bool monthly}) {
     final date = shortDate(dateAt(bill.day));
     final status = monthly ? _when(bill.day) : bill.category;
+    // The stub already describes the payment state. In a narrow ticket
+    // keep the day intact, retaining urgency and the full spoken date.
+    final compact =
+        MediaQuery.sizeOf(context).width < 350 ||
+        MediaQuery.textScalerOf(context).scale(14) > 16;
+    final caption = compact && monthly && bill.day > 2
+        ? date
+        : '$date  ·  $status';
     return Padding(
       key: ValueKey(
         'calendar-${monthly ? 'month' : 'day'}-${bill.id}-${bill.day}',
@@ -1000,7 +845,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
         hide: owner.hidden,
         reduce: owner.reduce,
         spokenDate: monthly ? '$date，$status' : date,
-        subtitle: '$date  ·  $status',
+        subtitle: caption,
         open: () => owner.plannedDetail(bill),
         tick: owner.tick,
       ),
@@ -1077,7 +922,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
             key: const Key('calendar-month-empty'),
             padding: const EdgeInsets.symmetric(horizontal: 22),
             child: Text(
-              '本月没有待扣账单 · 点上方日期可查看当天流水',
+              ctx.english ? 'No recurring bills this month' : '本月没有周期账单',
               style: type(13.5, color: ctx.secondary),
             ),
           );
@@ -1208,16 +1053,11 @@ class _CalendarLedgerState extends State<_CalendarLedger>
     );
   }
 
-  // A sheet covering the navigator only pauses sky and water. Keep the
-  // retained month's scroll view, receipts and bill queue out of that build.
-  Widget watchCover(Sky? sky, Widget panel) => Builder(
+  Widget watchCover(Widget panel) => Builder(
     builder: (scope) {
       final visible =
           active && !outside && ModalRoute.isCurrentOf(scope) != false;
       unobscured = visible;
-      ambient =
-          visible && !still && (owner.prefs['pool'] == true || _movingSky(sky));
-      resumeAmbient();
       return TickerMode(enabled: visible, child: panel);
     },
   );
@@ -1225,14 +1065,9 @@ class _CalendarLedgerState extends State<_CalendarLedger>
   @override
   Widget build(BuildContext context) {
     final top = math.max(28.0, MediaQuery.paddingOf(context).top);
-    final data = owner.online.enabled(Online.weather)
-        ? owner.weatherData
-        : null;
-    final sky = owner.skyFor(data);
-
     trackScroll();
     if (owner.studio || !_referenceSurface) {
-      return studioCalendar(top, data, sky);
+      return studioCalendar(top);
     }
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -1247,21 +1082,11 @@ class _CalendarLedgerState extends State<_CalendarLedger>
           slivers: [
             SliverToBoxAdapter(
               child: watchCover(
-                sky,
                 Stack(
                   key: scene,
                   clipBehavior: Clip.none,
                   children: [
-                    Positioned.fill(
-                      child: _CalendarSky(
-                        sky,
-                        still,
-                        frame: frame,
-                        night:
-                            !owner.previewing &&
-                            data?['current']?['is_day'] == 0,
-                      ),
-                    ),
+                    const Positioned.fill(child: _CalendarWash()),
                     Positioned(
                       right: -5 - _bleed,
                       top: top + 26,
@@ -1278,10 +1103,10 @@ class _CalendarLedgerState extends State<_CalendarLedger>
                       padding: EdgeInsets.only(top: top),
                       child: Column(
                         children: [
-                          header(data, sky),
+                          header(),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 14),
-                            child: pool(),
+                            child: monthPanel(),
                           ),
                         ],
                       ),
@@ -1296,7 +1121,7 @@ class _CalendarLedgerState extends State<_CalendarLedger>
                 final entries = owner.book.on(selected.day);
                 return SliverMainAxisGroup(
                   slivers: [
-                    SliverToBoxAdapter(child: heading(entries, data?['daily'])),
+                    SliverToBoxAdapter(child: heading(entries)),
                     if (entries.isEmpty)
                       SliverToBoxAdapter(child: emptyDay(selected.day)),
                     SliverList.builder(
@@ -1424,8 +1249,8 @@ class _CalendarControl extends StatelessWidget {
             null,
           ),
           child: Container(
-            width: wide ? 56 : 46,
-            height: 46,
+            width: wide ? 56 : 48,
+            height: 48,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(27),
@@ -1639,6 +1464,7 @@ class _MonthLedger {
       final bucket = days[entry.day - base];
       bucket.posted = true;
       if (entry.transfer) bucket.transfer = true;
+      if (entry.isRefund) bucket.hasRefund = true;
       if (!entry.counts) continue;
       count++;
       final totals = entry.income ? income : expenses;
@@ -1646,7 +1472,7 @@ class _MonthLedger {
     }
     for (final bill in expenses.entries) {
       final paid = days[bill.key].paid = bill.value.value;
-      peak = math.max(peak, paid);
+      peak = math.max(peak, paid.abs());
     }
     for (final receipt in income.entries) {
       days[receipt.key].earned = receipt.value.value;
@@ -1698,6 +1524,11 @@ typedef _CalendarBillGroup = ({Flow intent, int total, bool unpriced});
 class _DateBucket {
   final pending = <Flow, int>{};
   int paid = 0, earned = 0;
+  bool hasRefund = false;
+  bool get showExpense => paid != 0 || hasRefund;
+  String get expenseLabel => hasRefund ? '净支出' : '支出';
+  double intensity(num peak) =>
+      peak <= 0 ? 0 : math.sqrt(paid.abs() / peak).clamp(0.0, 1.0);
   List<Account> terms = const [];
   bool get pendingDay => pending.isNotEmpty || terms.isNotEmpty;
   bool posted = false, transfer = false;
@@ -1772,6 +1603,8 @@ class _CalendarTilesState extends State<_CalendarTiles>
   }
 
   String compact(int n) {
+    if (n < 0) return '−${compact(-n)}';
+    if (n == 0) return '0';
     final book = widget.owner.book;
     final v = n / math.pow(10, places(book.base));
     if (v >= 10000) return '${(v / 10000).toStringAsFixed(1)}万';
@@ -1785,15 +1618,13 @@ class _CalendarTilesState extends State<_CalendarTiles>
     final d = month.base + i;
     final today = d == 0, current = d == selected;
     final owner = widget.owner;
-    final has = data.paid > 0 || data.earned > 0;
+    final has = data.showExpense || data.earned > 0;
     final hasPlan = data.first != null;
     final stamp = !data.posted && hasPlan;
     final showIndicator = data.posted && (!has || hasPlan);
     final hidden = owner.hidden;
-    final received = data.earned > 0 && data.paid == 0;
-    final intensity = hidden || month.peak <= 0
-        ? 0.0
-        : math.sqrt(data.paid / month.peak).clamp(0.0, 1.0);
+    final received = data.earned > 0 && !data.showExpense;
+    final intensity = hidden ? 0.0 : data.intensity(month.peak);
     final ink = today
         ? _calendarRed
         : dark
@@ -1803,7 +1634,8 @@ class _CalendarTilesState extends State<_CalendarTiles>
     final label = [
       '${month.date.year}年${month.date.month}月${i + 1}日',
       if (!hidden) ...[
-        if (data.paid > 0) '支出 ${cash(data.paid, owner.book.base)}',
+        if (data.showExpense)
+          '${data.expenseLabel} ${cash(data.paid, owner.book.base)}',
         if (data.earned > 0) '收入 ${cash(data.earned, owner.book.base)}',
       ] else if (has)
         '金额已隐藏',
@@ -1813,7 +1645,7 @@ class _CalendarTilesState extends State<_CalendarTiles>
         '${row.value} 笔${switch (row.key) {
           Flow.income => '待收账单',
           Flow.transfer => '待转账',
-          _ => '待扣账单',
+          _ => '周期账单',
         }}',
       if (!hasPlan && !data.posted) '没有记账',
     ].join('，');
@@ -1925,7 +1757,6 @@ class _CalendarTilesState extends State<_CalendarTiles>
 
   @override
   Widget build(BuildContext context) {
-    final surface = context.dependOnInheritedWidgetOfExactType<_WaterMotion>()!;
     final dark = context.dark, month = widget.month;
     final skip = (month.date.weekday - widget.weekStart) % 7;
     final rows = (skip + month.days.length + 6) ~/ 7;
@@ -1986,9 +1817,6 @@ class _CalendarTilesState extends State<_CalendarTiles>
       step: widget.step,
       rows: rows,
       start: skip,
-      frame: surface.frame,
-      water: surface.water,
-      still: surface.still,
       children: cells,
     );
   }
@@ -2132,647 +1960,22 @@ class _PlanStamp extends StatelessWidget {
   );
 }
 
-bool _movingSky(Sky? sky) => switch (sky) {
-  Sky.lightRain || Sky.downpour || Sky.storm || Sky.night || Sky.snow => true,
-  _ => false,
-};
-
-class _CalendarSky extends StatelessWidget {
-  const _CalendarSky(this.sky, this.reduce, {this.night = false, this.frame});
-  final bool night, reduce;
-  final Sky? sky;
-  final ValueNotifier<int>? frame;
-  static final _idle = ValueNotifier<int>(0);
-
+class _CalendarWash extends StatelessWidget {
+  const _CalendarWash();
   @override
-  Widget build(BuildContext context) {
-    final dark = context.dark;
-    final sky = this.sky;
-    final tint = switch (sky) {
-      Sky.clear => const Color(0xff3679a9),
-      Sky.night => const Color(0xff181b39),
-      Sky.broken => const Color(0xff5c7990),
-      Sky.overcast => const Color(0xff343a45),
-      Sky.mist => const Color(0xff626a71),
-      Sky.lightRain => const Color(0xff41556e),
-      Sky.downpour => const Color(0xff1d3046),
-      Sky.storm => const Color(0xff202335),
-      Sky.snow => const Color(0xff526982),
-      null => const Color(0xff42464b),
-    };
-    final top = dark
-        ? mix(tint, const Color(0xff07090d), .61)
-        : night && sky != null && sky != Sky.night
-        ? mix(tint, const Color(0xff11182a), .43)
-        : tint;
-    final bottom = context.sheet;
-    final moving = _movingSky(sky);
-    final weather = sky == null
-        ? null
-        : CustomPaint(
-            painter: _SkyPaint(
-              moving ? frame! : _idle,
-              sky,
-              true,
-              classic: true,
-            ),
-          );
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: AnimatedContainer(
-          duration: Duration(milliseconds: reduce ? 0 : 430),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                top,
-                mix(top, bottom, dark ? .035 : .11),
-                mix(top, sky?.color ?? bottom, dark ? .08 : .26),
-                mix(bottom, sky?.color ?? bottom, dark ? .03 : .12),
-                bottom,
-              ],
-              stops: const [0, .245, .47, .82, 1],
-            ),
-          ),
-          // Moving rain, stars and snow never invalidate the full gradient.
-          child: moving ? RepaintBoundary(child: weather) : weather,
-        ),
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          context.dark ? const Color(0xff182334) : const Color(0xff454e62),
+          context.sheet,
+        ],
+        stops: const [.15, .88],
       ),
-    );
-  }
-}
-
-class _WaterMotion extends InheritedWidget {
-  const _WaterMotion({
-    required this.frame,
-    required this.water,
-    required this.still,
-    required super.child,
-  });
-  final ValueNotifier<int> frame;
-  final Animation<double> water;
-  final bool still;
-  @override
-  bool updateShouldNotify(_WaterMotion old) =>
-      old.still != still || old.water != water || old.frame != frame;
-}
-
-class _CalendarPool extends StatefulWidget {
-  const _CalendarPool({
-    required this.step,
-    required this.frame,
-    required this.enabled,
-    required this.reduce,
-    required this.toggle,
-    required this.onMotion,
-    required this.child,
-  });
-  final bool enabled, reduce;
-  final double step;
-  final ValueNotifier<int> frame;
-  final VoidCallback toggle;
-  final ValueChanged<bool> onMotion;
-  final Widget child;
-  @override
-  State<_CalendarPool> createState() => _CalendarPoolState();
-}
-
-class _CalendarPoolState extends State<_CalendarPool>
-    with TickerProviderStateMixin {
-  final glass = _PoolTiles();
-  late final water =
-      AnimationController(
-        vsync: this,
-        value: widget.enabled ? 1 : 0,
-        duration: const Duration(milliseconds: 1280),
-        reverseDuration: const Duration(milliseconds: 1770),
-      )..addStatusListener((status) {
-        if (!pulling &&
-            (status == AnimationStatus.dismissed ||
-                status == AnimationStatus.completed)) {
-          widget.onMotion(false);
-        }
-        if (status == AnimationStatus.dismissed && !pulling) {
-          shader?.dispose();
-          shader = null;
-          if (mounted) setState(() {});
-        }
-      });
-  ui.FragmentShader? shader;
-  bool loading = false;
-  late final stopper = AnimationController(
-    vsync: this,
-    value: widget.enabled ? 1 : 0,
+    ),
   );
-  double delta = 0, initial = 0, initialWater = 0;
-  bool pulling = false, pullCancelled = false;
-
-  void pullStopper(DragStartDetails event) {
-    stopper.stop();
-    delta = 0;
-    initial = stopper.value;
-    if (widget.reduce) return;
-    water.stop();
-    initialWater = water.value;
-    pulling = true;
-    widget.onMotion(true);
-    if (!widget.enabled && initialWater == 0) {
-      start();
-      setState(() {});
-    }
-  }
-
-  void followStopper(DragUpdateDetails event) {
-    delta += event.delta.dx;
-    stopper.value = (initial + delta / 89).clamp(0.0, 1.0);
-    if (!pulling) return;
-    // Let a partly opened drain pull the surface down before release.
-    // Restoration follows the same path when a gesture is cancelled.
-    final distance = widget.enabled ? -delta : delta;
-    final t = Curves.easeOut.transform((distance / 89).clamp(0.0, 1.0));
-    water.value =
-        initialWater + ((widget.enabled ? .53 : .38) - initialWater) * t;
-  }
-
-  void driveWater() {
-    pulling = false;
-    final target = widget.enabled ? 1.0 : 0.0;
-    if (widget.reduce || water.value == target) {
-      water.value = target;
-      widget.onMotion(false);
-      if (target == 0 && shader != null) {
-        shader?.dispose();
-        shader = null;
-      }
-      return;
-    }
-    widget.onMotion(true);
-    widget.enabled ? water.forward() : water.reverse();
-  }
-
-  void cancelPull() {
-    moveStopper(widget.enabled);
-    driveWater();
-    if (!widget.enabled && water.value == 0 && mounted) setState(() {});
-  }
-
-  void moveStopper(bool enabled) {
-    final goal = enabled ? 1.0 : 0.0;
-    if (widget.reduce || stopper.value == goal) {
-      stopper.value = goal;
-      return;
-    }
-    stopper.animateTo(
-      goal,
-      curve: Curves.easeOutCubic,
-      duration: Duration(
-        milliseconds: 135 + ((stopper.value - goal).abs() * 210).round(),
-      ),
-    );
-  }
-
-  void releaseStopper(DragEndDetails d) {
-    if (pullCancelled) {
-      cancelPull();
-      return;
-    }
-    pulling = false;
-    final velocity = d.primaryVelocity ?? 0;
-    if ((widget.enabled && (delta < -24 || velocity < -370)) ||
-        (!widget.enabled && (delta > 24 || velocity > 370))) {
-      widget.toggle();
-    } else {
-      cancelPull();
-    }
-  }
-
-  Future<void> start() async {
-    if (widget.reduce || shader != null || loading) return;
-    loading = true;
-    try {
-      final warmed = _poolProgram;
-      if (warmed != null) {
-        shader = warmed.fragmentShader();
-        return;
-      }
-      await _prewarmCalendarShader();
-      final program = _poolProgram;
-      if (program != null &&
-          mounted &&
-          (widget.enabled || pulling) &&
-          !widget.reduce) {
-        final value = program.fragmentShader();
-        setState(() => shader = value);
-      }
-    } catch (_) {
-      // _Water also supports a software-rendered waterline.
-    } finally {
-      loading = false;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.enabled) start();
-  }
-
-  @override
-  void didUpdateWidget(_CalendarPool old) {
-    super.didUpdateWidget(old);
-    if (old.enabled == widget.enabled && old.reduce == widget.reduce) return;
-    moveStopper(widget.enabled);
-    if (widget.enabled) start();
-    driveWater();
-  }
-
-  @override
-  void dispose() {
-    water.dispose();
-    stopper.dispose();
-    glass.dispose();
-    shader?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final frame = widget.frame;
-    final active = widget.enabled || pulling || water.value > 0;
-    final dark = context.dark;
-    final ratio = MediaQuery.devicePixelRatioOf(context);
-    const edge = BorderRadius.all(Radius.circular(36));
-    return CustomPaint(
-      painter: _PoolShadow(glass, dark),
-      child: ClipRRect(
-        borderRadius: edge,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: dark
-                        ? const [
-                            Color(0xff393c43),
-                            Color(0xff27282f),
-                            Color(0xff17181f),
-                          ]
-                        : const [
-                            Color(0xffa5a8ad),
-                            Color(0xffc3c6c9),
-                            Color(0xffdedfe1),
-                            Color(0xfff1f1f4),
-                            Color(0xfff6f6f8),
-                          ],
-                    stops: dark ? null : const [0, .20, .45, .76, 1],
-                  ),
-                ),
-              ),
-            ),
-            if (active)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _Water(
-                        frame,
-                        water,
-                        shader,
-                        dark,
-                        // Same 8-bit alphas as the previous .69/.53 layer.
-                        opacity: dark ? 176 / 255 : 135 / 255,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: _WaterMotion(
-                frame: frame,
-                water: water,
-                still: widget.reduce || !active,
-                child: widget.child,
-              ),
-            ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _GlassEdge(glass, dark, ratio, widget.step),
-                  ),
-                ),
-              ),
-            ),
-            if (active && !widget.reduce)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: CustomPaint(painter: _WaterSurface(water, dark)),
-                  ),
-                ),
-              ),
-            Positioned(
-              bottom: 0,
-              right: 0,
-              width: 142,
-              height: 36,
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  painter: _PoolStopper(stopper, dark),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: SizedBox(
-                      width: widget.enabled ? 97 : 142,
-                      height: 36,
-                      child: Semantics(
-                        label: widget.enabled ? '拔塞排水' : '塞上蓄水',
-                        button: true,
-                        child: Listener(
-                          onPointerDown: (_) => pullCancelled = false,
-                          onPointerCancel: (_) => pullCancelled = true,
-                          child: GestureDetector(
-                            key: const Key('drain'),
-                            behavior: HitTestBehavior.opaque,
-                            onTap: widget.toggle,
-                            dragStartBehavior: DragStartBehavior.down,
-                            onHorizontalDragStart: pullStopper,
-                            onHorizontalDragUpdate: followStopper,
-                            onHorizontalDragCancel: cancelPull,
-                            onHorizontalDragEnd: releaseStopper,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// Only empty glass is cached. Amounts, dates and the moving water stay live.
-// Stretch the flat centre, leaving the rounded corners at display density.
-class _PoolTiles {
-  ui.Image? shadow, rim;
-  (double, double, bool)? rimKey;
-
-  void dispose() {
-    shadow?.dispose();
-    rim?.dispose();
-  }
-}
-
-class _PoolShadow extends CustomPainter {
-  const _PoolShadow(this.tiles, this.dark);
-  final _PoolTiles tiles;
-  final bool dark;
-  @override
-  void paint(Canvas c, Size s) {
-    // The old spread of -5 and y offset of 15 are included in the destination.
-    // Leave just over three Gaussian sigmas around the original round rect.
-    const pad = 50.0;
-    const side = 276.0;
-    // Only a diffuse mask (sigma 16 dp). Sampling once per dp keeps this
-    // reusable patch below 300 KiB even on very high density displays.
-    final mask = tiles.shadow ??= _materialTexture(const Size.square(side), 1, (
-      canvas,
-    ) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(pad, pad, side - pad * 2, side - pad * 2),
-          const Radius.circular(36),
-        ),
-        const BoxShadow(blurRadius: 27).toPaint(),
-      );
-    });
-    final target = (const Offset(0, 15) & s).inflate(pad - 5);
-    c.drawImageNine(
-      mask,
-      const Rect.fromLTWH(side / 2 - 1, side / 2 - 1, 2, 2),
-      target,
-      Paint()
-        ..filterQuality = FilterQuality.low
-        ..color = Colors.white.withValues(alpha: dark ? .38 : .14),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_PoolShadow old) => old.tiles != tiles || old.dark != dark;
-}
-
-class _GlassEdge extends CustomPainter {
-  const _GlassEdge(this.tiles, this.dark, this.ratio, this.step);
-  final _PoolTiles tiles;
-  final bool dark;
-  final double ratio, step;
-  @override
-  void paint(Canvas c, Size s) {
-    // Keep the original gradients during a five-to-six-row transition. Never
-    // allocate a new texture for each fractional height of a moving viewport.
-    final rows = (s.height - 75) / step;
-    if ((rows - rows.round()).abs() > .00001 || s.width < 96) {
-      _paint(c, s);
-      return;
-    }
-    final key = (ratio, s.height, dark);
-    if (tiles.rimKey != key) {
-      final strip = Size(96, s.height);
-      final image = _materialTexture(
-        strip,
-        ratio,
-        (canvas) => _paint(canvas, strip),
-      );
-      tiles.rim?.dispose();
-      tiles.rim = image;
-      tiles.rimKey = key;
-    }
-    // The full-height sides contain the curved ends. Reuse the flat middle
-    // only along the top and bottom. The rest is transparent and would still
-    // blend over every animated date if drawn as one nine-patch.
-    final image = tiles.rim!;
-    final brush = Paint()
-      ..filterQuality = FilterQuality.low
-      ..isAntiAlias = false;
-    void strip(Rect area, double from, double to) {
-      c.drawImageRect(
-        image,
-        Rect.fromLTRB(
-          from * ratio,
-          area.top * ratio,
-          to * ratio,
-          area.bottom * ratio,
-        ),
-        area,
-        brush,
-      );
-    }
-
-    strip(Rect.fromLTWH(0, 0, 48, s.height), 0, 48);
-    strip(Rect.fromLTWH(s.width - 48, 0, 48, s.height), 48, 96);
-    if (s.width > 96) {
-      strip(Rect.fromLTRB(48, 0, s.width - 48, 23), 47, 49);
-      strip(Rect.fromLTRB(48, s.height - 23, s.width - 48, s.height), 47, 49);
-    }
-  }
-
-  void _paint(Canvas c, Size s) {
-    final area = Offset.zero & s;
-    final edge = RRect.fromRectAndRadius(
-      area.deflate(.8),
-      const Radius.circular(35.2),
-    );
-    final paint = Paint()..style = PaintingStyle.stroke;
-    // Draw the soft glass rim as concentric strips. Full-size mask blurs
-    // force several additional render targets on the first calendar frame.
-    for (final (width, value) in const [
-      (40.0, .026),
-      (31.0, .027),
-      (24.0, .031),
-      (18.0, .045),
-      (13.0, .053),
-      (9.0, .068),
-      (6.0, .092),
-      (3.8, .133),
-    ]) {
-      paint
-        ..strokeWidth = width
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: value * (dark ? .39 : .69)),
-            Colors.white.withValues(alpha: value * (dark ? .26 : 1.1)),
-          ],
-        ).createShader(area);
-      c.drawRRect(edge, paint);
-    }
-    paint
-      ..strokeWidth = 1.3
-      ..maskFilter = null
-      ..shader = null
-      ..color = Colors.white.withValues(alpha: dark ? .32 : .87);
-    c.drawRRect(edge, paint);
-  }
-
-  @override
-  bool shouldRepaint(_GlassEdge old) =>
-      old.tiles != tiles ||
-      old.dark != dark ||
-      old.ratio != ratio ||
-      old.step != step;
-}
-
-class _PoolStopper extends CustomPainter {
-  _PoolStopper(this.water, this.dark) : super(repaint: water);
-  final AnimationController water;
-  final bool dark;
-  @override
-  void paint(Canvas c, Size s) {
-    final p = Paint();
-    final outlet = Offset(s.width - 35, s.height - 20.8);
-    final fixed = outlet + const Offset(-44, 14.5);
-    final angle = 1 - water.value;
-    final loose = angle;
-    final cap = outlet + Offset(-89 * loose, -13 * math.sin(angle * math.pi));
-    void disk(Offset center, double r, List<Color> colors) {
-      p.shader =
-          const RadialGradient(colors: [Color(0x7d000000), Color(0x00000000)])
-              .createShader(
-                Rect.fromCircle(
-                  center: center + const Offset(.5, 1.5),
-                  radius: r + 4,
-                ),
-              );
-      c.drawCircle(center + const Offset(.5, 1.5), r + 4, p);
-      p.shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: colors,
-      ).createShader(Rect.fromCircle(center: center, radius: r));
-      c.drawCircle(center, r, p);
-      p.shader = null;
-    }
-
-    disk(outlet, 10.15, const [
-      Color(0xff444754),
-      Color(0xfff8feff),
-      Color(0xff505865),
-      Color(0xffc9ccd4),
-    ]);
-    disk(outlet, 8.9, const [
-      Colors.white,
-      Color(0xff979eaa),
-      Color(0xffeef2f8),
-    ]);
-    c.drawCircle(outlet, 7.7, p..color = const Color(0xff5f6670));
-    c.drawCircle(outlet, 6.9, p..color = const Color(0xffe4e6ed));
-    p.color = const Color(0xff30343c);
-    for (int n = 0; n < 7; n++) {
-      final a = n * math.pi / 3;
-      c.drawCircle(
-        n == 6 ? outlet : outlet + Offset(math.cos(a) * 4.3, math.sin(a) * 4.3),
-        1.28,
-        p,
-      );
-    }
-
-    final bend = Offset(fixed.dx + (-12 + 24 * water.value), s.height - 31);
-    final path = Path()
-      ..moveTo(fixed.dx, fixed.dy)
-      ..quadraticBezierTo(bend.dx, bend.dy, cap.dx, cap.dy);
-    final line = path.computeMetrics().first;
-    final count = math.max(1, (line.length / 2.65).round());
-    for (int n = 0; n < count; n++) {
-      final point = line.getTangentForOffset(line.length * n / count)!.position;
-      c.drawCircle(
-        point + const Offset(.28, .6),
-        1.16,
-        p..color = dark ? Colors.black54 : Colors.black26,
-      );
-      c.drawCircle(point, 1.05, p..color = const Color(0xff737a85));
-      c.drawCircle(
-        point - const Offset(.29, .30),
-        .72,
-        p..color = const Color(0xffdce0e6),
-      );
-    }
-    disk(fixed, 1.8, const [Colors.white, Color(0xff525a65)]);
-    disk(cap, 7.9, const [
-      Color(0xff62646b),
-      Color(0xff1a1c23),
-      Color(0xff4c4d54),
-    ]);
-    disk(cap, 6.8, const [
-      Color(0xff383943),
-      Color(0xff4a4e58),
-      Color(0xff1f2028),
-    ]);
-    p
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .78
-      ..color = const Color(0xff838792);
-    c.drawOval(
-      Rect.fromCenter(
-        center: cap + const Offset(2, .45),
-        width: 5.6,
-        height: 3.5,
-      ),
-      p,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_PoolStopper old) =>
-      old.dark != dark || old.water != water;
 }
 
 class _YearLedger extends StatefulWidget {
@@ -2968,7 +2171,7 @@ class _YearLedgerState extends State<_YearLedger> {
                   left: 0,
                   right: 0,
                   height: safe.top + 510,
-                  child: _CalendarSky(null, true),
+                  child: _CalendarWash(),
                 ),
                 Padding(
                   padding: EdgeInsets.only(
@@ -3102,66 +2305,4 @@ class _YearDays extends CustomPainter {
       old.hidden != hidden ||
       old.dark != dark ||
       old.tint != tint;
-}
-
-/// Drops stay attached to the glass while the meniscus falls away.
-/// This painter runs only during the transition, never on the idle clock.
-class _WaterSurface extends CustomPainter {
-  _WaterSurface(this.water, this.dark) : super(repaint: water);
-  final Animation<double> water;
-  final bool dark;
-  @override
-  void paint(Canvas canvas, Size s) {
-    final level = Curves.easeInOutCubic.transform(unit(water.value * 1.19));
-    if (level <= 0 || level >= 1) return;
-    final flow = 4 * level * (1 - level);
-    final outlet = Offset(s.width - 35, s.height - 20.8);
-    final pen = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final spin = (1 - level) * math.pi * 5;
-    for (int i = 0; i < 4; i++) {
-      final r = 10.0 + 4 * i + 3 * math.sin(spin * .5 + i);
-      pen
-        ..color = Colors.white.withValues(alpha: (.65 - i * .13) * flow)
-        ..strokeWidth = 1.7 - i * .25;
-      canvas.drawArc(
-        Rect.fromCircle(center: outlet, radius: r),
-        spin + math.pi * .78 * i,
-        math.pi * .95,
-        false,
-        pen,
-      );
-    }
-    for (int i = 0; i < 23; i++) {
-      final x = (i * .6733 + .05) % 1;
-      final y = (i * .472 + math.sin(i) * .12 + .15) % 1;
-      final edge = 1.07 - 1.16 * level + flow * .23 * (.5 - x);
-      if (y >= edge - .014) continue;
-      final radius = .74 + (i % 5) * .26;
-      final center = Offset(x * s.width, y * s.height);
-      pen
-        ..strokeWidth = .77
-        ..color = Colors.black.withValues(alpha: flow * .17);
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        0,
-        math.pi,
-        false,
-        pen,
-      );
-      pen.color = Colors.white.withValues(alpha: flow * (dark ? .72 : .98));
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        math.pi,
-        1.95,
-        false,
-        pen,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_WaterSurface old) =>
-      old.water != water || old.dark != dark;
 }

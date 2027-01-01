@@ -300,7 +300,7 @@ void main() {
         },
       );
       await j.reopen();
-      await hit(t, find.text('继续填写草稿'));
+      await hit(t, find.byKey(const Key('draft-ticket')));
       expect(find.text('上月回程'), findsOneWidget);
       await press(t, '+2');
       await t.pump(const Duration(milliseconds: 650));
@@ -325,12 +325,12 @@ void main() {
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       }
       await j.reopen();
-      await hit(t, find.text('继续填写草稿'));
+      await hit(t, find.byKey(const Key('draft-ticket')));
       expect(find.text('12.5 + 23'), findsOneWidget);
       await hit(t, by('key-完成'));
       await j.reopen();
       expect(j.book.draft, isNull);
-      expect(find.text('继续填写草稿'), findsNothing);
+      expect(find.byKey(const Key('draft-ticket')), findsNothing);
       final e = j.book.records.values.single;
       expect((stamp(dateAt(e.day)), e.time, e.account), (day, '21:09', 'cash'));
       expect(
@@ -360,7 +360,7 @@ void main() {
       expect(j.book.draft?['amount'], '9+1');
       expect(j.book.records, isEmpty);
       expect(j.book.plans, isEmpty);
-      await hit(t, find.text('继续填写草稿'));
+      await hit(t, find.byKey(const Key('draft-ticket')));
       expect(find.text('9 + 1'), findsOneWidget);
       await hit(t, by('key-完成'));
       await j.reopen();

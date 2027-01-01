@@ -175,7 +175,7 @@ class _MessageChipState extends State<_MessageChip>
                       const SizedBox(width: 9),
                       Flexible(
                         child: Text(
-                          widget.title,
+                          context.uiLabel(widget.title),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: type(
@@ -200,7 +200,7 @@ class _MessageChipState extends State<_MessageChip>
                               horizontal: 8,
                             ),
                             child: Text(
-                              widget.label,
+                              context.uiLabel(widget.label),
                               style: type(
                                 14,
                                 color: context.link,

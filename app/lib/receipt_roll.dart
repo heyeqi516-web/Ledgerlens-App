@@ -126,7 +126,11 @@ class ReceiptRoll {
 
   int releaseTicket(int origin, double current, double pixelsPerSecond) {
     final delta = slotAt(current) - slotAt(origin.toDouble());
-    final direction = pixelsPerSecond.abs() > 500
+    final flick = pixelsPerSecond.abs() > 500;
+    // A quick reversal is a brake. Do not traverse two faces on release
+    // unless the finger itself has already dragged back through the origin.
+    if (flick && delta * pixelsPerSecond < 0) return origin;
+    final direction = flick
         ? pixelsPerSecond.sign
         : delta.abs() > .25
         ? delta.sign

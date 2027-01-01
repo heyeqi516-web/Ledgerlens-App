@@ -1,8 +1,13 @@
 part of 'main.dart';
 
-const appVersion = '1.0.1';
+const appVersion = String.fromEnvironment(
+  'LEDGER_VERSION',
+  defaultValue: '1.1.2',
+);
 const projectRepo = 'Sierror0908/Ledger';
-const projectSource = 'https://github.com/$projectRepo/tree/v$appVersion';
+const projectSource = bool.hasEnvironment('LEDGER_VERSION')
+    ? 'https://github.com/$projectRepo'
+    : 'https://github.com/$projectRepo/tree/v$appVersion';
 // Foreground refreshes can complete while a modal rate page is still open.
 final _priceObservers = Expando<Set<VoidCallback>>();
 final _pendingPriceWrites = Expando<LedgerBook>();
@@ -42,22 +47,15 @@ extension _Connect on _OverviewState {
     }
   }
 
-  Widget sources({bool forecasts = false}) => Wrap(
+  Widget sources() => Wrap(
     alignment: WrapAlignment.center,
     runSpacing: 4,
     spacing: 5,
     children: [
-      for (final (title, url)
-          in (forecasts
-              ? [
-                  ('Open-Meteo', 'https://open-meteo.com/'),
-                  ('GeoNames', 'https://www.geonames.org/'),
-                  ('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'),
-                ]
-              : [
-                  ('ExchangeRate-API', 'https://www.exchangerate-api.com/'),
-                  ('CoinGecko', 'https://www.coingecko.com/'),
-                ]))
+      for (final (title, url) in const [
+        ('ExchangeRate-API', 'https://www.exchangerate-api.com/'),
+        ('CoinGecko', 'https://www.coingecko.com/'),
+      ])
         TextButton(
           onPressed: () => sourcePage(url),
           child: Text(
@@ -130,12 +128,6 @@ extension _Connect on _OverviewState {
               ], note: '打开应用时更新，外币账单到期时补查。'),
               _Section([
                 _Option(
-                  '日历天气',
-                  () => toggle(Online.weather),
-                  flag: active(Online.weather),
-                  icon: Icons.cloud_outlined,
-                ),
-                _Option(
                   '在线助手',
                   () => toggle(Online.chat),
                   flag: active(Online.chat),
@@ -165,12 +157,9 @@ extension _Connect on _OverviewState {
                 ),
               const SizedBox(height: 12),
               _Section([
+                _NetworkSpeechPack(this),
                 _Option('汇率与币价', () async {
                   await ratesPage();
-                  update();
-                }),
-                _Option('天气与城市', () async {
-                  await weatherPage();
                   update();
                 }),
                 _Option('助手服务商', () async {
@@ -414,15 +403,12 @@ extension _Connect on _OverviewState {
 
   Future<void> refreshOnline() async {
     if (!mounted || widget.library == null) return;
-    if (prefs['weatherAuto'] == true) unawaited(refreshWeather(manual: false));
     if (prefs['ratesAuto'] == true) {
       for (final s in [Online.fiat, Online.coins]) {
         unawaited(refreshQuotes(s, manual: false));
       }
     }
-    if (prefs['updatesAuto'] == true && online.due(Online.updates, prefs)) {
-      unawaited(checkVersion(auto: true));
-    }
+    if (_automaticUpdates) unawaited(_checkInForeground());
   }
 
   Future<void> ratesPage() async {
@@ -523,140 +509,5 @@ extension _Connect on _OverviewState {
     );
   }
 
-  Future<String> checkVersion({bool auto = false}) async {
-    final path = prefs['releaseRepo'] as String? ?? '';
-    if (!repositoryName(path)) return '先设置 Ledger 的发布仓库';
-    final once = !auto && classic && prefs['updatesAuto'] != true;
-    if (once) {
-      if (!await confirmAction(
-        '仅检查这一次？',
-        '向 GitHub 查询 $path 的最新公开版本。不会开启自动检查。',
-        action: '检查',
-      )) {
-        return '已取消检查';
-      }
-    } else if (!auto && !await allow(Online.updates)) {
-      return '版本检查已关闭';
-    }
-    if (!mounted || prefs['releaseRepo'] != path) return '';
-    prefs['attempt.updates'] = DateTime.now().toIso8601String();
-    try {
-      final result = await online.latest(path, once: once);
-      if (!mounted || prefs['releaseRepo'] != path) return '';
-      prefs['success.updates'] = DateTime.now().toIso8601String();
-      prefs['releaseVersion'] = result.version;
-      final fresh = newerVersion(result.version, appVersion);
-      if (auto && fresh) notice('发现新版本 ${result.version}，请查看关于');
-      return fresh ? '发现新版本 ${result.version}' : '未发现更高版本';
-    } catch (e) {
-      return e is ServiceFailure ? e.message : '检查失败';
-    } finally {
-      if (mounted) unawaited(persist(settingsOnly: true));
-    }
-  }
-
-  Future<void> aboutPage() async {
-    if (classic) return classicAbout();
-    String result = '';
-    bool busy = false;
-    await panel(
-      '关于 Ledger',
-      (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) {
-          final path = prefs['releaseRepo'] as String? ?? '';
-          final release = prefs['releaseVersion'] as String?;
-          return Column(
-            children: [
-              Icon(Icons.receipt_long_rounded, size: 62, color: ctx.accent),
-              const SizedBox(height: 11),
-              Text('Ledger  $appVersion', style: type(21, weight: strong)),
-              const SizedBox(height: 20),
-              _Section(
-                [
-                  _Option(
-                    '发布仓库',
-                    () async {
-                      final next = await input(
-                        'Ledger 的 GitHub 仓库',
-                        initial: path,
-                        hint: '所有者/仓库名',
-                        note: '仅查询项目所有者指定的公开发布仓库。留空关闭。',
-                        max: 140,
-                        check: (s) => s.isEmpty || repositoryName(s)
-                            ? null
-                            : '请输入 所有者/仓库名',
-                      );
-                      if (next != null && ctx.mounted) {
-                        prefs.remove('releaseVersion');
-                        prefs.remove('success.updates');
-                        prefs['updatesAuto'] = false;
-                        setPreference('releaseRepo', next);
-                        refresh(() => result = '');
-                      }
-                    },
-                    value: path.isEmpty ? '未配置' : path,
-                    icon: Icons.code_rounded,
-                  ),
-                  if (path.isNotEmpty) ...[
-                    _Option(
-                      '检查更新',
-                      busy
-                          ? null
-                          : () async {
-                              refresh(() => busy = true);
-                              final text = await checkVersion();
-                              if (ctx.mounted) {
-                                refresh(() {
-                                  busy = false;
-                                  result = text;
-                                });
-                              }
-                            },
-                      value: busy ? '检查中' : briefDate(prefs['success.updates']),
-                    ),
-                    _Option('自动检查更新', () async {
-                      if (!await allow(Online.updates) || !ctx.mounted) return;
-                      setPreference(
-                        'updatesAuto',
-                        prefs['updatesAuto'] != true,
-                      );
-                      refresh(() {});
-                    }, flag: prefs['updatesAuto'] == true),
-                    if (release != null &&
-                        validRelease(release) &&
-                        repositoryName(path))
-                      _Option(
-                        '查看发布页',
-                        () => sourcePage(
-                          'https://github.com/$path/releases/tag/$release',
-                        ),
-                        value: release,
-                      ),
-                  ],
-                ],
-                note: result.isNotEmpty
-                    ? result
-                    : path.isEmpty
-                    ? '当前是本机构建，尚未配置发布源。'
-                    : '只检查版本，不会自动安装。',
-              ),
-              _Section([
-                _Option(
-                  '开源许可',
-                  () => showLicensePage(
-                    context: ctx,
-                    applicationName: 'Ledger',
-                    applicationVersion: appVersion,
-                  ),
-                  icon: Icons.description_outlined,
-                ),
-              ]),
-              sources(),
-              sources(forecasts: true),
-            ],
-          );
-        },
-      ),
-    );
-  }
+  Future<void> aboutPage() => classicAbout();
 }

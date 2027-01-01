@@ -41,6 +41,45 @@ void main() {
   tearDown(() => setBookDay(sampleDay));
 
   testWidgets(
+    'pinned results, edit and undo share the same saved transactions',
+    (t) async {
+      await _boot(t);
+      final b = _book(t);
+      final row = b.postEntry(
+        const Entry(
+          0,
+          '09:03',
+          '微光餐厅',
+          2000,
+          Kind.food,
+          account: '',
+          categoryId: 'food',
+        ),
+      );
+      await tap(t, const Key('dock-search'));
+      await t.enterText(_by('global-query'), '微光餐厅');
+      await t.pumpAndSettle();
+      Future<void> press(String label) async {
+        await t.tap(find.text(label).last);
+        await t.pumpAndSettle();
+      }
+
+      await tap(t, const Key('search-options'));
+      await press('保存筛选');
+      expect(b.options['search.pins'], ['微光餐厅']);
+      await tap(t, const Key('search-options'));
+      await press('批量编辑');
+      await tap(t, Key('select-${row.id}'));
+      await press('排除预算');
+      expect(b.records[row.id]!.excludeBudget, false);
+      await press('确认修改');
+      expect(b.records[row.id]!.excludeBudget, true);
+      await press('撤销');
+      expect(b.records[row.id]!.excludeBudget, false);
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets(
     'F44 amount search and the monthly assistant agree after one quick entry and undo',
     (t) async {
       await _boot(t);
@@ -125,7 +164,26 @@ void main() {
   );
 
   testWidgets(
-    'F44 capped rows and totals exclude older records and a separate plan',
+    'exact command stays above matching transactions and handles return',
+    (t) async {
+      await _boot(t);
+      final b = _book(t);
+      for (var i = 0; i < 35; i++) {
+        b.add(Entry(-i, '08:30', '测试转账备注', 100, Kind.market, account: ''));
+      }
+      await tap(t, const Key('dock-search'));
+      await t.enterText(_by('global-query'), '转账');
+      await t.pumpAndSettle();
+      expect(_by('action-转账').hitTestable(), findsOneWidget);
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      expect(_by('from'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'F44 all matching rows count while a separate plan stays excluded',
     (t) async {
       await _boot(t);
       final b = _book(t);
@@ -147,7 +205,7 @@ void main() {
       await tap(t, const Key('dock-search'));
       await t.enterText(_by('global-query'), '独立早餐台');
       await t.pumpAndSettle();
-      expect(find.textContaining('最近 40 笔 · 支出 ¥80.00'), findsOneWidget);
+      expect(find.textContaining('41 笔 · 支出 ¥191.11'), findsOneWidget);
       final list = find
           .byWidgetPredicate(
             (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
@@ -196,7 +254,7 @@ void main() {
   );
 
   testWidgets(
-    'F49 weather and price sheet grips dismiss through the route without saving',
+    'F49 price sheet grips dismiss through the route without saving',
     (t) async {
       await _boot(t);
       final b = _book(t);
@@ -214,10 +272,6 @@ void main() {
       await tap(t, grip);
       expect(b.rate('BTC'), price);
       await back(t);
-      await _searchMenu(t, '天气');
-      expect(_by('weather-settings-scroll'), findsOneWidget);
-      expect(find.bySemanticsLabel('关闭'), findsOneWidget);
-      await tap(t, grip);
       expect(_by('deck'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
@@ -233,8 +287,8 @@ void main() {
     '欠款借出': () => find.text('以前借出的'),
     '添加账户': () => _by('bank-name'),
     '周期账单': () => _by('bill-auto'),
-    '欠款': () => find.text('一共还欠'),
-    '别人欠我': () => find.text('有人欠你钱？'),
+    '欠款': () => find.text('待还总额'),
+    '别人欠我': () => find.text('记一笔应收'),
     '问助手': () => _by('assistant-query'),
     '每月预算': () => find.textContaining('每月预算'),
     '分类预算': () => find.text('分类预算'),
@@ -529,6 +583,21 @@ void main() {
     expect(b.answer('上个月晨光小馆花了多少').rows.single.raw, 1200);
   });
 
+  testWidgets('assistant labels the selected budget cycle in saved responses', (
+    t,
+  ) async {
+    await _boot(t);
+    final b = _book(t)
+      ..weekBudget = 90000
+      ..budget = 300000;
+    await openAction(t, '问助手');
+    for (final period in ['本周', '本月']) {
+      await t.enterText(_by('assistant-query'), '$period预算还剩多少');
+      await tap(t, const Key('chat-send'));
+      final messages = b.options['questions'] as List;
+      expect(messages.last['reply'], startsWith('$period预算 '));
+    }
+  });
   testWidgets(
     'F48 keep only 100 pairs, cancel clearing, then confirm and verify the reopened ledger',
     (t) async {
@@ -603,7 +672,7 @@ void main() {
     },
   );
 
-  for (final transition in ['撤销并重新授权', '关闭实例', '切换模型', '切换服务商', '无关天气开关']) {
+  for (final transition in ['撤销并重新授权', '关闭实例', '切换模型', '切换服务商', '无关图标开关']) {
     test(
       'F47 F49 pending reply after $transition honours the original request scope',
       () async {
@@ -644,8 +713,8 @@ void main() {
             prefs['model.custom'] = 'another-model';
           case '切换服务商':
             prefs['customRoot'] = 'https://replacement.invalid/v1';
-          case '无关天气开关':
-            online.setAllowed(Online.weather, false);
+          case '无关图标开关':
+            online.setAllowed(Online.icons, false);
         }
         reply.complete({
           'choices': [
@@ -654,7 +723,7 @@ void main() {
             },
           ],
         });
-        if (transition == '无关天气开关') {
+        if (transition == '无关图标开关') {
           expect(await response, '模拟回答');
         } else {
           await expectLater(response, throwsA(isA<ServiceFailure>()));

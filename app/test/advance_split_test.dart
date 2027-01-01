@@ -71,7 +71,7 @@ void main() {
           .singleWhere((e) => e.title == 'Copilot Pro');
       expect(original.occurrence, isNotEmpty);
       final balance = b.balance(original.account);
-      await hit(t, find.text('有人欠你钱？'));
+      await hit(t, find.text('记一笔应收'));
       await hit(t, find.text('替别人垫付的'));
       expect(find.text('挑一笔替别人付的'), findsOneWidget);
       expect(find.text('最近 90 天的支出'), findsOneWidget);
@@ -123,7 +123,7 @@ void main() {
         }
       });
       await t.pumpAndSettle();
-      await hit(t, find.text('有人欠你钱？'));
+      await hit(t, find.text('记一笔应收'));
       await hit(t, find.text('替别人垫付的'));
       expect(find.text('测试凭据-90'), findsNothing);
       expect(find.textContaining('81.23', findRichText: true), findsNothing);

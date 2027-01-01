@@ -1,5 +1,22 @@
 part of 'main.dart';
 
+// Opaque in dark mode so selection stays legible on sheets and on cards.
+const _segmentHighlight = Color(0xffeeeef2);
+const _segmentInk = Color(0xff19191d);
+const _segmentTrack = Color(0xff2b2b30);
+
+/// Expand the hit area inside a gesture detector without enlarging its ink.
+class _TapArea extends StatelessWidget {
+  const _TapArea(this.child);
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+    child: Align(widthFactor: 1, heightFactor: 1, child: child),
+  );
+}
+
 /// Single selection with a continuous, draggable indicator.
 class _Segments extends StatelessWidget {
   const _Segments(
@@ -8,107 +25,186 @@ class _Segments extends StatelessWidget {
     this.pick, {
     this.reduce = false,
     this.flat = false,
+    this.glass = false,
     this.height = 43,
+    this.touchHeight,
+    this.itemKey,
     super.key,
   });
   final List<String> names;
   final int index;
-  final bool reduce, flat;
+  final bool reduce, flat, glass;
   final double height;
+  final double? touchHeight;
+  final Key Function(int)? itemKey;
   final ValueChanged<int> pick;
   @override
   Widget build(BuildContext context) {
     final n = names.length;
-    final duration = Duration(milliseconds: reduce ? 0 : 245);
-    return Container(
-      height: height,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: flat
-            ? Colors.transparent
-            : context.text.withValues(alpha: context.dark ? .08 : .055),
-        borderRadius: BorderRadius.circular(height * .43),
-      ),
+    final style = _ControlStyle.of(context);
+    final still =
+        reduce ||
+        style?.reduce == true ||
+        MediaQuery.disableAnimationsOf(context);
+    final lens = style?.glass ?? false;
+    final duration = Duration(milliseconds: still ? 0 : 235);
+    final high = MediaQuery.highContrastOf(context);
+    final contrast = (glass || context.dark) && !flat;
+    final curvature = height * (glass ? .5 : .43);
+    // Let adjacent buttons use the full row as a touch target, with
+    // independent insets for the track and thumb.
+    return SizedBox(
+      height: touchHeight ?? height,
       child: LayoutBuilder(
         builder: (ctx, box) {
           final w = box.maxWidth / n;
+          final inset = math.max(0.0, (box.maxHeight - height) / 2);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
             onHorizontalDragUpdate: (d) {
               final next = (d.localPosition.dx / w).floor().clamp(0, n - 1);
               if (index != next) pick(next);
             },
-            child: Stack(
-              children: [
-                if (index >= 0)
-                  AnimatedPositioned(
-                    duration: duration,
-                    curve: Curves.easeOutQuart,
-                    top: 0,
-                    bottom: 0,
-                    left: w * index,
-                    width: w,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: flat
-                            ? context.text.withValues(
-                                alpha: context.dark ? .12 : .075,
-                              )
-                            : context.dark
-                            ? const Color(0xff504e54)
-                            : Colors.white,
-                        borderRadius: BorderRadius.circular(height * .35),
-                        boxShadow: flat
-                            ? null
-                            : const [
-                                BoxShadow(
-                                  color: Color(0x0f000000),
-                                  blurRadius: 6,
-                                  offset: Offset(0, 2),
-                                ),
-                                BoxShadow(
-                                  color: Color(0x0c000000),
-                                  blurRadius: 1,
-                                ),
-                              ],
-                      ),
-                    ),
-                  ),
-                Row(
+            // Drive the label ink and the thumb from one continuous value.
+            // Reversing a drag starts at the current thumb, not the old index.
+            child: TweenAnimationBuilder<double>(
+              duration: duration,
+              tween: Tween(end: index.toDouble()),
+              curve: Curves.easeOutCubic,
+              builder: (ctx, position, _) {
+                final selected = contrast ? _segmentInk : context.text;
+                Color ink(int i) {
+                  final delta = (position - i).abs();
+                  final t = contrast
+                      ? unit((.62 - delta) * 5)
+                      : unit(1 - delta);
+                  return mix(
+                    glass
+                        ? Colors.white
+                        : high
+                        ? context.text
+                        : context.secondary,
+                    selected,
+                    t,
+                  );
+                }
+
+                return Stack(
+                  fit: StackFit.expand,
                   children: [
-                    for (int i = 0; i < n; i++)
-                      Expanded(
-                        child: Semantics(
-                          selected: index == i,
-                          button: true,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => pick(i),
-                            child: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
+                    if (!flat)
+                      Positioned(
+                        top: inset,
+                        bottom: inset,
+                        left: 0,
+                        right: 0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: glass
+                                ? (high
+                                      ? _segmentTrack
+                                      : const Color(0x52091221))
+                                : context.dark
+                                ? _segmentTrack
+                                : context.text.withValues(alpha: .069),
+                            borderRadius: BorderRadius.circular(curvature),
+                          ),
+                          child: glass && lens && !high
+                              ? const CustomPaint(
+                                  foregroundPainter: _GlassRim(true),
+                                )
+                              : null,
+                        ),
+                      ),
+                    if (index >= 0)
+                      Positioned(
+                        top: inset + 3,
+                        bottom: inset + 3,
+                        left: 3,
+                        width: math.max(0, w - 6),
+                        child: Transform.translate(
+                          offset: Offset(w * position, 0),
+                          child: flat
+                              ? DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: context.text.withValues(
+                                      alpha: context.dark ? .12 : .075,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      height * .35,
+                                    ),
+                                  ),
+                                )
+                              : !lens
+                              ? DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: context.dark && !glass
+                                        ? _segmentHighlight
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(
+                                      curvature - 3,
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x15112747),
+                                        offset: Offset(0, 1),
+                                        blurRadius: 3,
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : _GlassSelection(
+                                  fill: context.dark && !glass
+                                      ? _segmentHighlight
+                                      : Colors.white,
+                                  dark: false,
+                                  radius: curvature - 3,
+                                  direction: still
+                                      ? 0
+                                      : (index - position).clamp(-1.0, 1.0),
                                 ),
-                                child: fitText(
-                                  names[i],
-                                  type(
-                                    flat ? 13 : 14,
-                                    weight: i == index
-                                        ? strong
-                                        : FontWeight.w500,
-                                    color: i == index
-                                        ? context.text
-                                        : context.secondary,
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        for (int i = 0; i < n; i++)
+                          Expanded(
+                            child: Semantics(
+                              container: true,
+                              selected: index == i,
+                              button: true,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                key: itemKey?.call(i),
+                                onTap: () => pick(i),
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    child: fitText(
+                                      context.uiLabel(names[i]),
+                                      type(
+                                        flat
+                                            ? 13
+                                            : glass
+                                            ? 15
+                                            : 14,
+                                        weight: glass ? strong : semibold,
+                                        color: ink(i),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                      ],
+                    ),
                   ],
-                ),
-              ],
+                );
+              },
             ),
           );
         },
@@ -194,7 +290,7 @@ class _ButtonState extends State<_Button> {
                   ],
                   Flexible(
                     child: fitText(
-                      w.title,
+                      context.uiLabel(w.title),
                       type(w.small ? 13.5 : 15.5, color: fg, weight: semibold),
                     ),
                   ),
@@ -209,7 +305,13 @@ class _ButtonState extends State<_Button> {
 }
 
 class _Fold extends StatelessWidget {
-  const _Fold({required this.open, required this.child, required this.reduce});
+  const _Fold({
+    required this.open,
+    required this.child,
+    required this.reduce,
+    this.onEnd,
+  });
+  final VoidCallback? onEnd;
   final bool open, reduce;
   final Widget child;
   @override
@@ -217,6 +319,7 @@ class _Fold extends StatelessWidget {
     duration: Duration(milliseconds: reduce ? 0 : 350),
     curve: Curves.easeInOutCubicEmphasized,
     tween: Tween(end: open ? 1 : 0),
+    onEnd: onEnd,
     child: child,
     builder: (_, t, c) {
       if (t == 0) return const SizedBox.shrink();
@@ -428,7 +531,6 @@ class _Section extends StatelessWidget {
   const _Section(
     this.items, {
     this.title,
-    this.hint,
     this.note,
     this.space = 15,
     this.lineInset,
@@ -436,10 +538,11 @@ class _Section extends StatelessWidget {
   const _Section.preferences(
     List<Widget> items, {
     String? title,
+    String? note,
     double space = 15,
-  }) : this(items, title: title, space: space, lineInset: 50);
+  }) : this(items, title: title, note: note, space: space, lineInset: 50);
   final List<Widget> items;
-  final String? title, hint, note;
+  final String? title, note;
   final double space;
   final double? lineInset;
   @override
@@ -451,27 +554,9 @@ class _Section extends StatelessWidget {
         if (title != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(7, 5, 6, 9),
-            child: Row(
-              children: [
-                Flexible(
-                  flex: 2,
-                  child: Text(
-                    title!,
-                    style: type(13, weight: semibold, color: context.secondary),
-                  ),
-                ),
-                if (hint != null) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 5,
-                    child: Text(
-                      hint!,
-                      textAlign: TextAlign.right,
-                      style: type(12.5, color: context.secondary),
-                    ),
-                  ),
-                ],
-              ],
+            child: Text(
+              context.uiLabel(title!),
+              style: type(13, weight: semibold, color: context.secondary),
             ),
           ),
         DecoratedBox(
@@ -645,6 +730,7 @@ extension _Forms on _OverviewState {
     bool obscure = false,
     bool protectAmount = false,
     int max = 48,
+    String confirmLabel = '保存',
     String? Function(String)? check,
     String? note,
   }) async {
@@ -694,7 +780,7 @@ extension _Forms on _OverviewState {
               ),
             const SizedBox(height: 15),
             _Button(
-              '保存',
+              confirmLabel,
               () {
                 if (protectAmount && hidden && !edited) {
                   Navigator.pop(ctx);

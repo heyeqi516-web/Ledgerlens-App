@@ -155,7 +155,10 @@ class _KeycapState extends State<_Keycap> {
               ],
             ),
             child: Padding(
-              padding: const EdgeInsets.all(5),
+              padding: EdgeInsets.symmetric(
+                horizontal: number ? 5 : 9,
+                vertical: 6,
+              ),
               child: text == '⌫'
                   ? Icon(Icons.backspace_outlined, color: fg, size: 21)
                   : text == '+' || text == '−'

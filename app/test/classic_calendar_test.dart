@@ -1,8 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Flow;
 import 'package:ledger/book.dart';
-import 'package:ledger/main.dart' show Overview, Sky;
-import 'package:ledger/calendar_ripples.dart';
+import 'package:ledger/main.dart' show Overview;
 import 'package:ledger/period.dart' show Period;
 
 import 'overview_test.dart' show boot;
@@ -38,7 +37,7 @@ void main() {
     );
     await tap(t, 'tab-1');
     expect(key('calendar-year'), findsOneWidget);
-    expect(key('drain'), findsOneWidget);
+    expect(key('drain'), findsNothing);
   }
 
   testWidgets(
@@ -205,68 +204,6 @@ void main() {
   );
 
   testWidgets(
-    'water shares a bounded clock that stops under sheets, offscreen, drained and in background',
-    (t) async {
-      await open(t);
-      final dynamic host = t.state(find.byType(Overview));
-      final LedgerBook book = host.book;
-      host.change(() {
-        for (int i = 0; i < 14; i++) {
-          book.add(Entry(0, '10:00', '流水 $i', 100, Kind.food, account: '支付宝'));
-        }
-      });
-      await finish(t);
-      final frame = t
-          .widget<CalendarRippleGrid>(find.byType(CalendarRippleGrid).first)
-          .frame;
-      Future<void> check({required bool active}) async {
-        final before = frame.value;
-        await t.pump(const Duration(milliseconds: 500));
-        expect(
-          (frame.value - before) % 432,
-          active ? inInclusiveRange(11, 13) : equals(0),
-        );
-      }
-
-      await check(active: true);
-      await tap(t, 'calendar-selected-day');
-      await check(active: false);
-      await t.binding.handlePopRoute();
-      await finish(t);
-      await check(active: true);
-      final ScrollController scroll = host.pages[1];
-      scroll.jumpTo(580);
-      await finish(t);
-      await check(active: false);
-      scroll.jumpTo(0);
-      await finish(t);
-      await check(active: true);
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      await finish(t);
-      await check(active: false);
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await finish(t);
-      await check(active: true);
-      await tap(t, 'drain');
-      await finish(t, 1900);
-      await check(active: false);
-      for (final sky in [Sky.clear, Sky.downpour, Sky.snow, Sky.overcast]) {
-        host.change(() => host.prefs['skyPreview'] = sky.index);
-        await finish(t);
-        await check(active: sky == Sky.downpour || sky == Sky.snow);
-      }
-      host.change(() => host.prefs.remove('skyPreview'));
-      await tap(t, 'drain');
-      await finish(t, 1400);
-      await check(active: true);
-      host.change(() => host.reduced = true);
-      await finish(t);
-      await check(active: false);
-      expect(t.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
     'transfer-only dates remain discoverable without adding to spending',
     (t) async {
       await open(t);
@@ -316,22 +253,15 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a drained calendar remains refillable and accessible on a narrow dark screen',
-    (t) async {
-      await open(t, size: const Size(320, 676), scale: 1.55, night: true);
-      await tap(t, 'drain');
-      await t.pump(const Duration(seconds: 2));
-      await t.pump();
-      expect(key('drain'), findsOneWidget);
-      await t.drag(key('drain'), const Offset(60, 0));
-      await t.pump();
-      await t.pump(const Duration(seconds: 2));
-      await tap(t, 'date--1');
-      expect(find.text('12月28日 周一'), findsOneWidget);
-      await tap(t, 'calendar-selected-day');
-      expect(find.byType(BottomSheet), findsOneWidget);
-      expect(t.takeException(), isNull);
-    },
-  );
+  testWidgets('the calendar remains accessible on a narrow dark screen', (
+    t,
+  ) async {
+    await open(t, size: const Size(320, 676), scale: 1.55, night: true);
+    expect(key('drain'), findsNothing);
+    await tap(t, 'date--1');
+    expect(find.text('12月28日 周一'), findsOneWidget);
+    await tap(t, 'calendar-selected-day');
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
 }

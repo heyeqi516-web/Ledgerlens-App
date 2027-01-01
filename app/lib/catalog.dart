@@ -469,10 +469,17 @@ extension _Catalog on _OverviewState {
     );
   }
 
-  void quick(Entry entry) {
-    if (!book.templates.any((t) => t.active && identical(t.entry, entry))) {
-      return;
-    }
+  String quickAccountLabel(QuickItem t) =>
+      t.askAccount && t.entry.account.isEmpty
+      ? context.uiLabel('每次选择')
+      : book.nameOf(t.entry.account);
+
+  Future<void> quick(Entry entry) async {
+    final source = book;
+    final template = source.templates
+        .where((t) => identical(t.entry, entry))
+        .firstOrNull;
+    if (template == null || !template.active || _choosingQuickAccount) return;
     final target = studio
         ? postingDay
         : classic
@@ -481,6 +488,44 @@ extension _Catalog on _OverviewState {
     if (target > 0 || book.card(entry.account)?.archived == true) {
       edit(template: entry, date: target);
       return;
+    }
+    if (template.askAccount && entry.account.isEmpty) {
+      _choosingQuickAccount = true;
+      try {
+        final choices = source.activeAccounts
+            .where((a) => !a.type.receivableOrDebt && a.unit == entry.unit)
+            .toList();
+        final account = await classicAccounts(
+          null,
+          choices,
+          entry.title,
+          false,
+          unit: entry.unit,
+          titleBuilder: () =>
+              "${entry.title} · ${hidden ? '••••' : cash(entry.raw, entry.unit)}",
+        );
+        if (!mounted ||
+            account == null ||
+            book != source ||
+            !source.templates.contains(template) ||
+            !template.active ||
+            !identical(template.entry, entry) ||
+            !template.askAccount) {
+          return;
+        }
+        final selected = source.card(account);
+        if (account.isNotEmpty &&
+            (selected == null ||
+                selected.archived ||
+                selected.type.receivableOrDebt ||
+                selected.unit != entry.unit)) {
+          notice('请选择 ${entry.unit} 账户');
+          return;
+        }
+        entry = entry.copy(account: account);
+      } finally {
+        _choosingQuickAccount = false;
+      }
     }
     late Entry saved;
     final value = book.convert(entry.raw, entry.unit);

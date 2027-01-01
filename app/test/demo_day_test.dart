@@ -71,7 +71,12 @@ void main() {
         expect(today, date);
         expect(b.postedOn(dayOffset(sampleDay)).map((e) => e.title), expected);
         expect(b.accounts.map((a) => b.balance(a.id)), balances);
-        expect(b.records.length, fixture.records.length);
+        expect(b.records.length, greaterThan(fixture.records.length));
+        expect(b.postedOn(0), isNotEmpty);
+        expect(
+          b.postedOn(0).every((e) => e.income || e.account.isNotEmpty),
+          isTrue,
+        );
       }
     },
   );

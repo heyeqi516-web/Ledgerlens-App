@@ -35,6 +35,16 @@ enum Repeat {
   }
 }
 
+// Only the classification changes when an existing credit is linked.
+// Keep its original labels on that same row so unlink survives restore.
+typedef IncomeLabels = ({
+  String title,
+  Kind kind,
+  String category,
+  String subtype,
+  bool excluded,
+});
+
 class Entry {
   const Entry(
     this.day,
@@ -70,6 +80,7 @@ class Entry {
     this.remind = false,
     this.occurrence = '',
     this.link = '',
+    this.incomeLabels,
     this.reminderLead = 0,
   });
   final String id,
@@ -83,6 +94,7 @@ class Entry {
       categoryId,
       subtype;
   final String occurrence, link;
+  final IncomeLabels? incomeLabels;
   final int day, fen, limit, reminderLead;
   // Zero uses the built-in repeat rule; custom day intervals are stored
   // alongside Repeat.daily, avoiding an enum migration for older rules.
@@ -101,6 +113,8 @@ class Entry {
   final Flow flow, plannedFlow;
   final Repeat repeat;
   final bool paused, auto, remind, excludeBudget;
+  bool get isRefund => link.startsWith('refund:');
+  String? get refundOf => isRefund ? link.substring(7) : null;
   bool get budgetExpense => flow == Flow.expense && !excludeBudget;
   // A foreign payment can round to zero fen even with a genuine quote.
   // Keep that distinction after quotes expire or a new price is added.
@@ -131,7 +145,7 @@ class Entry {
       ? '⇄ '
       : correction
       ? (raw >= 0 ? '+' : '−')
-      : income
+      : income || isRefund
       ? '+'
       : '−';
   String get category => planned
@@ -187,6 +201,7 @@ class Entry {
     int? intoAmount,
     String? note,
     String? link,
+    IncomeLabels? incomeLabels,
   }) => Entry(
     day ?? this.day,
     time ?? this.time,
@@ -264,6 +279,7 @@ class Entry {
     occurrence: occurrence ?? this.occurrence,
     note: note ?? this.note,
     link: link ?? this.link,
+    incomeLabels: link == '' ? null : incomeLabels ?? this.incomeLabels,
     reminderLead: reminderLead,
   );
 }
@@ -294,7 +310,9 @@ class Category {
     this.hidden = false,
     this.color = -1,
     this.symbol = 0,
+    this.emblem = '',
   });
+  String emblem;
   final String id;
   String name, parent;
   Kind icon;
@@ -329,9 +347,11 @@ List<Category> starterCategories() => [
 ];
 
 class QuickItem {
-  QuickItem(this.entry, {this.active = true});
+  QuickItem(this.entry, {this.active = true, this.askAccount = false});
   Entry entry;
   bool active;
+  // Legacy unbound templates intentionally post without a balance change.
+  bool askAccount;
 }
 
 int? calculate(String input, {int digits = 2}) {

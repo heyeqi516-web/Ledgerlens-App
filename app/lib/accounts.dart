@@ -65,10 +65,26 @@ enum AccountType {
 
   const AccountType(this.label);
   final String label;
+  bool get isBankCard =>
+      this == bank || this == debit || this == credit || this == virtual;
   bool get debtLike =>
       this == credit || this == debt || this == payLater || this == installment;
   bool get receivableOrDebt => claim || this == debt || this == installment;
   bool get claim => this == loan || this == advance;
+}
+
+enum CardNetwork {
+  none('无'),
+  unionPay('银联'),
+  visa('Visa'),
+  mastercard('Mastercard'),
+  amex('American Express'),
+  jcb('JCB'),
+  discover('Discover'),
+  diners('Diners Club');
+
+  const CardNetwork(this.label);
+  final String label;
 }
 
 class Account {
@@ -83,6 +99,9 @@ class Account {
     this.style = 0,
     this.icon = 0,
     this.emblem = '',
+    this.cardImage = '',
+    this.network = CardNetwork.none,
+    this.bank,
     this.track = true,
     this.included = true,
     this.archived = false,
@@ -93,7 +112,11 @@ class Account {
     this.principal = 0,
   });
   final String id;
-  String name, _unit, tail, note, emblem;
+  String name, _unit, tail, note, emblem, cardImage;
+  CardNetwork network;
+  // Old backups had only an icon and account label. Preserve that state
+  // separately from explicitly clearing the issuing bank.
+  String? bank;
   int _opening, style, icon, limit, dueDay, principal;
   ExactMinor? exactOpening;
   int get opening => _opening;
@@ -111,7 +134,8 @@ class Account {
   String origin;
   bool track, included, archived;
   AccountType type;
-  String get subtitle => tail.isEmpty ? type.label : '${type.label}  ·  $tail';
+  bool get showTail => tail.isNotEmpty && !name.endsWith(' · $tail');
+  String get subtitle => !showTail ? type.label : '${type.label}  ·  $tail';
 }
 
 class Quote {
@@ -136,6 +160,55 @@ int _roundedRatio(BigInt top, BigInt bottom) {
 }
 
 extension Balances on LedgerBook {
+  // Names must stay unique in exports and text-based pickers. A bank,
+  // however, can issue multiple cards. Never rename an existing sibling.
+  String? accountLabel(
+    String input,
+    AccountType type,
+    String tail, {
+    Account? editing,
+  }) {
+    var base = input.trim();
+    if (base.isEmpty || base.length > 48) return null;
+    final used = {
+      for (final a in accounts)
+        if (a.id != editing?.id) a.name.trim(),
+    };
+    if (!type.isBankCard) return used.contains(base) ? null : base;
+    // Refresh the generated last-four label if the card was reissued.
+    if (editing != null &&
+        editing.name == base &&
+        editing.tail != tail &&
+        RegExp(r'^\d{4}$').hasMatch(editing.tail) &&
+        !editing.showTail &&
+        base.length > 7) {
+      final stem = base.substring(0, base.length - 7).trimRight();
+      // Never shorten a unique nickname from an older backup on reissue.
+      if (used.contains(stem)) base = stem;
+    }
+    if (!used.contains(base)) return base;
+    String withSuffix(String token) {
+      final suffix = ' · $token';
+      var end = math.min(base.length, 48 - suffix.length);
+      // A user-supplied name can contain supplementary Unicode characters.
+      if (end < base.length &&
+          end > 0 &&
+          (base.codeUnitAt(end - 1) & 0xfc00) == 0xd800) {
+        end--;
+      }
+      return base.substring(0, end).trimRight() + suffix;
+    }
+
+    if (RegExp(r'^\d{4}$').hasMatch(tail) && !base.endsWith(' · $tail')) {
+      final n = withSuffix(tail);
+      if (!used.contains(n)) return n;
+    }
+    for (int i = 2; ; i++) {
+      final n = withSuffix('$i');
+      if (!used.contains(n)) return n;
+    }
+  }
+
   void setTitleMark(String title, String image) {
     if (title.trim().isEmpty || title.length > 140) {
       throw const FormatException('名称过长或为空');
@@ -154,6 +227,61 @@ extension Balances on LedgerBook {
     if (total > 2 * 1024 * 1024) throw const FormatException('商户图标合计不能超过 2 MB');
     _checkPng(image);
     titleMarks[title] = image;
+  }
+
+  void validateCategoryArt(String value, {Category? replacing}) {
+    if (value.isEmpty) return;
+    final total = categories
+        .where((c) => c != replacing)
+        .fold<int>(value.length, (n, c) => n + c.emblem.length);
+    if (total > 2 * 1024 * 1024) throw const FormatException('分类图标合计不能超过 2 MB');
+    _checkPng(value);
+  }
+
+  // Card photos have their own budget. A full-card image is never a
+  // candidate for the shared merchant/issuer icon cache.
+  void validateCardImage(String value, {Account? replacing}) {
+    if (value.isEmpty) return;
+    var total = value.length;
+    for (final a in accounts) {
+      if (a != replacing) total += a.cardImage.length;
+    }
+    if (total > 6 * 1024 * 1024) throw const FormatException('卡面图片合计不能超过 6 MB');
+    const error = FormatException('无效的卡面图片');
+    if (value.length > 512000 || value.length % 4 != 0) throw error;
+    final bytes = base64Decode(value);
+    if (bytes.length < 24 || base64Encode(bytes) != value) throw error;
+    final data = ByteData.sublistView(bytes);
+    if (data.getUint16(0) != 0xffd8 ||
+        data.getUint16(bytes.length - 2) != 0xffd9) {
+      throw error;
+    }
+    // Accept only the bounded, single-frame JPEG emitted by the picker.
+    var frame = false;
+    for (var i = 2; i + 4 <= bytes.length;) {
+      if (bytes[i] != 0xff) throw error;
+      final marker = bytes[i + 1];
+      final n = data.getUint16(i + 2);
+      if (n < 2 || i + 2 + n >= bytes.length - 2) throw error;
+      if (marker == 0xda) {
+        if (!frame || n < 6) throw error;
+        return;
+      }
+      if (marker == 0xc0) {
+        if (frame ||
+            n < 11 ||
+            bytes[i + 4] != 8 ||
+            data.getUint16(i + 5) != 681 ||
+            data.getUint16(i + 7) != 1080) {
+          throw error;
+        }
+        frame = true;
+      } else if (!const {0xe0, 0xe2, 0xdb, 0xc4, 0xdd}.contains(marker)) {
+        throw error;
+      }
+      i += n + 2;
+    }
+    throw error;
   }
 
   void validateEmblem(String value, {Account? replacing}) {
@@ -545,9 +673,15 @@ extension on int? {
 }
 
 extension PostingWithFees on LedgerBook {
-  Entry? feeOf(Entry e) =>
-      records.values.where((f) => f.link == 'fee:${e.id}').firstOrNull;
-  Entry postEntry(Entry next, {Entry? previous, int fee = 0}) {
+  Entry? feeOf(Entry e) => !e.transfer
+      ? null
+      : records.values.where((f) => f.link == 'fee:${e.id}').firstOrNull;
+  Entry postEntry(
+    Entry next, {
+    Entry? previous,
+    int fee = 0,
+    void Function(PostingUndo)? onEdit,
+  }) {
     final e = _pricePosting(
       next.copy(id: previous?.id ?? (next.id.isEmpty ? newId() : next.id)),
       previous: previous,
@@ -560,6 +694,30 @@ extension PostingWithFees on LedgerBook {
         fee > maxUnits ||
         fee > 0 && (!e.transfer || e.planned || rate(e.unit) == null)) {
       throw const FormatException('请检查手续费与币种报价');
+    }
+    Entry commit(Entries before, Entries after) {
+      _replacePostingBatch(before, after);
+      if (previous != null) onEdit?.call(PostingUndo._(this, before, after));
+      return e;
+    }
+
+    if (previous?.isRefund == true) throw const FormatException('请撤销退款后重记');
+    if (previous != null && hasRefunds(previous)) {
+      if (!compatiblePurchase(previous, e)) {
+        throw const FormatException('金额、日期或类型变更前请先撤销退款');
+      }
+      final old = refundsOf(previous);
+      final updated = [
+        for (final r in old)
+          r.copy(
+            title: e.title,
+            categoryId: e.categoryId,
+            subtype: e.subtype,
+            kind: e.kind,
+            excludeBudget: e.excludeBudget,
+          ),
+      ];
+      return commit([previous, ...old], [e, ...updated]);
     }
     final oldFee = previous == null ? null : feeOf(previous);
     String feeId() {
@@ -591,18 +749,16 @@ extension PostingWithFees on LedgerBook {
             ),
             previous: oldFee,
           );
-    final old = <Entry>[?previous, ?oldFee];
-    _checkBatch([e, ?cost], remove: old);
-    for (final item in old) {
-      _detach(item);
-    }
-    final result = _insert(e);
-    if (cost != null) _insert(cost);
-    return result;
+    return commit([?previous, ?oldFee], [e, ?cost]);
   }
 
   Entries withdraw(Entry e, {bool blockAuto = true}) {
-    if ((records[e.id] ?? plans[e.id]) != e) return const [];
+    if (e.link.startsWith('fee:') ||
+        e.incomeLabels != null ||
+        hasRefunds(e) ||
+        (records[e.id] ?? plans[e.id]) != e) {
+      return const [];
+    }
     final fee = e.transfer && !e.planned ? feeOf(e) : null;
     if (fee != null) _detach(fee);
     _detach(e);
@@ -636,6 +792,9 @@ class CardActivity {
   Iterable<Entry> get history => _history.take(5);
   Iterable<Entry> get bills => _bills.take(3);
 
+  static bool _pendingExpense(Entry entry, int until) =>
+      entry.planned && entry.intent == Flow.expense && entry.day <= until;
+
   // The journal is newest first. Only keep references to the handful of
   // receipts that can appear below a pass, in display order.
   void _visit(Entry entry, int until) {
@@ -643,7 +802,7 @@ class CardActivity {
       if (++_posted <= 5) _history.add(entry);
       return;
     }
-    if (entry.intent != Flow.expense || entry.day > until) return;
+    if (!_pendingExpense(entry, until)) return;
     _pending++;
     if (_bills.length == 3) _bills.removeLast();
     _bills.insert(0, entry);
@@ -658,6 +817,16 @@ final _cardActivity =
     Expando<({int revision, DateTime day, Map<String, CardActivity> byId})>();
 
 extension CardHistory on LedgerBook {
+  int get cardBillEnd => dayOffset(DateTime(today.year, today.month + 2, 0));
+  Entries pendingCardBills(Account card) {
+    final until = cardBillEnd;
+    return all.reversed
+        .where(
+          (e) => e.involves(card.id) && CardActivity._pendingExpense(e, until),
+        )
+        .toList();
+  }
+
   CardActivity cardActivity(Account card) {
     final old = _cardActivity[this];
     if (old != null && old.revision == revision && old.day == today) {
@@ -669,7 +838,7 @@ extension CardHistory on LedgerBook {
     };
     // all is newest first. A single scan leaves the earliest upcoming item
     // for each account without re-filtering the book on every frame.
-    final until = dayOffset(DateTime(today.year, today.month + 2, 0));
+    final until = cardBillEnd;
     for (final e in all) {
       final card = values[e.account];
       card?._visit(e, until);

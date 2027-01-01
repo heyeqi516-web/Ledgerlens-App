@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ledger_widget_summary"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="12dp" android:paddingEnd="12dp"
+    android:gravity="center_vertical" android:orientation="vertical"
+    android:background="@drawable/ledger_widget_paper">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#626772" android:maxLines="1" android:textSize="12sp" android:text="@string/ledger_widget_budget"/>
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textSize="20sp" android:textStyle="bold" android:textColor="#212328" android:text="@string/ledger_widget_private"/>
+</LinearLayout>

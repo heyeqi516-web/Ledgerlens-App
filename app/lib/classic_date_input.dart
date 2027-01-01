@@ -8,10 +8,22 @@ extension _ClassicDateInput on _OverviewState {
     return result?.$2;
   }
 
-  Future<(int, String)?> classicDay(int day, String time, String title) =>
-      receiptPanel<(int, String)>(
-        (ctx) => _ReceiptDateInput(this, day, time, title),
-      );
+  Future<(int, String)?> classicDay(
+    int day,
+    String time,
+    String title, {
+    _EntrySchedule? schedule,
+    bool startSchedule = false,
+  }) => receiptPanel<(int, String)>(
+    (ctx) => _ReceiptDateInput(
+      this,
+      day,
+      time,
+      title,
+      schedule: schedule,
+      startSchedule: startSchedule,
+    ),
+  );
 }
 
 class _ReceiptDateInput extends StatefulWidget {
@@ -21,7 +33,11 @@ class _ReceiptDateInput extends StatefulWidget {
     this.time,
     this.title, {
     this.timeOnly = false,
+    this.schedule,
+    this.startSchedule = false,
   });
+  final _EntrySchedule? schedule;
+  final bool startSchedule;
   final bool timeOnly;
   final _OverviewState owner;
   final int day;
@@ -43,6 +59,7 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
   late DateTime month = monthOf(day);
   bool year = false, keyboard = false;
   late bool clock = widget.timeOnly;
+  late bool scheduling = widget.startSchedule;
   int wheelVersion = 0, field = 2;
   int direction = 1;
   int get start => widget.owner.book.weekStart;
@@ -66,6 +83,7 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
 
   void chooseDay(int d) => change(() {
     day = d;
+    widget.schedule?.selectDay(d);
     direction = d < dayOffset(month) ? -1 : 1;
     month = monthOf(day);
     year = false;
@@ -106,6 +124,7 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
     change(() {
       keyboard = !keyboard;
       if (keyboard) {
+        scheduling = false;
         final date = dateAt(day);
         values = [
           '${date.year}',
@@ -151,6 +170,7 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
       return false;
     }
     day = dayValue;
+    widget.schedule?.selectDay(day);
     month = monthOf(day);
     hour = h;
     minute = m;
@@ -213,6 +233,8 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
   Widget titleBar() {
     final title = widget.timeOnly
         ? widget.title
+        : scheduling
+        ? '周期与计划'
         : clock
         ? '几点'
         : widget.title == '日期与时间'
@@ -236,7 +258,7 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
           ),
           Positioned(
             top: 6,
-            right: -10,
+            right: 0,
             child: ActionIcon(
               key: const Key('date-keypad'),
               keyboard
@@ -258,6 +280,7 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
   Widget tag() {
     final date = dateAt(day);
     final time = '${two(hour)}:${two(minute)}';
+    final schedule = keyboard ? null : widget.schedule;
     Widget fieldBox(int id) {
       final on = id == field;
       final value = values[id];
@@ -349,30 +372,47 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
       );
     }
 
-    Widget side(bool isClock) {
-      final active = clock == isClock;
+    Widget side({bool isClock = false, bool isPlan = false}) {
+      final active = isPlan ? scheduling : !scheduling && clock == isClock;
       void chooseSide() {
         if (keyboard) {
           enterField(isClock ? 3 : 2);
         } else if (!active) {
-          change(() => clock = isClock);
+          change(() {
+            scheduling = isPlan;
+            clock = isClock;
+          });
         }
       }
 
       return Expanded(
-        flex: isClock ? 37 : 63,
+        flex: schedule == null
+            ? (isClock ? 37 : 63)
+            : isPlan
+            ? 24
+            : isClock
+            ? 32
+            : 44,
         child: Semantics(
           button: !keyboard,
           selected: active,
           label: keyboard
               ? null
+              : isPlan
+              ? '周期与计划，${schedule!.plan ? schedule.cycleCaption : "未开启"}'
               : isClock
               ? '时间，$time，$period'
               : '日期，${date.year}年${shortDate(date)} ${week(date)}，$relation',
           excludeSemantics: !keyboard,
           onTap: keyboard ? null : chooseSide,
           child: GestureDetector(
-            key: Key(isClock ? 'date-clock' : 'date-day'),
+            key: Key(
+              isPlan
+                  ? 'entry-plan'
+                  : isClock
+                  ? 'date-clock'
+                  : 'date-day',
+            ),
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
             onTap: chooseSide,
@@ -385,14 +425,30 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
                     height: 36,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: isClock ? timePart() : datePart(),
+                      child: isPlan
+                          ? Icon(
+                              Icons.event_repeat_rounded,
+                              size: 25,
+                              color: schedule!.plan
+                                  ? context.link
+                                  : context.text,
+                            )
+                          : isClock
+                          ? timePart()
+                          : datePart(),
                     ),
                   ),
                   const SizedBox(height: 5),
                   SizedBox(
                     height: 17,
                     child: fitText(
-                      isClock ? period : '${week(date)} · $relation',
+                      isPlan
+                          ? (schedule!.plan && !scheduling
+                                ? schedule.cycleCaption
+                                : '周期')
+                          : isClock
+                          ? period
+                          : '${week(date)} · $relation',
                       type(13, color: context.secondary),
                     ),
                   ),
@@ -429,8 +485,131 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
     return SizedBox(
       height: 90,
       child: CustomPaint(
-        painter: _InputTicketFill(gray, context.secondary),
-        child: Row(children: [side(false), side(true)]),
+        painter: _InputTicketFill(gray, context.secondary, schedule != null),
+        child: Row(
+          children: [
+            side(),
+            side(isClock: true),
+            if (schedule != null) side(isPlan: true),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget planOptions() {
+    final s = widget.schedule!, owner = widget.owner;
+    void apply(VoidCallback edit) {
+      if (mounted) setState(edit);
+    }
+
+    return SingleChildScrollView(
+      key: const Key('date-schedule'),
+      child: Column(
+        children: [
+          _Section([
+            _Option(
+              '记为计划',
+              () => apply(s.toggle),
+              flag: s.plan,
+              icon: Icons.event_repeat_rounded,
+            ),
+          ]),
+          if (!s.plan)
+            _Section([
+              for (final cycle in const [
+                Repeat.daily,
+                Repeat.weekly,
+                Repeat.monthly,
+                Repeat.yearly,
+              ])
+                _Option(
+                  cycle.label,
+                  () => apply(() {
+                    s.toggle();
+                    s.cycle = cycle;
+                    s.everyDays = 0;
+                  }),
+                  key: Key('date-repeat-${cycle.name}'),
+                ),
+            ], title: '常用周期')
+          else
+            _Section(
+              [
+                _Option('重复', () async {
+                  final c = await owner.choice<String>('重复周期', [
+                    for (final r in Repeat.values) (r.name, r.label),
+                    ('customDays', '按天重复'),
+                  ], current: s.everyDays > 0 ? 'customDays' : s.cycle.name);
+                  if (c == null || !mounted) return;
+                  if (c == 'customDays') {
+                    final initial = s.everyDays > 0
+                        ? s.everyDays
+                        : s.cycle == Repeat.daily
+                        ? 1
+                        : 30;
+                    final days = await owner._billInterval(initial, day);
+                    if (days == null || !mounted) return;
+                    apply(() {
+                      s.cycle = days == 30 ? Repeat.every30Days : Repeat.daily;
+                      s.everyDays = days == 1 || days == 30 ? 0 : days;
+                    });
+                  } else {
+                    apply(() {
+                      s.cycle = Repeat.values.byName(c);
+                      s.everyDays = 0;
+                    });
+                  }
+                }, value: s.cycleCaption),
+                if (s.cycle != Repeat.once)
+                  _Option('期数', () async {
+                    final text = await owner.input(
+                      '期数',
+                      initial: s.limit == 0 ? '' : '${s.limit}',
+                      hint: '留空表示持续',
+                      numeric: true,
+                      max: 4,
+                      check: (s) => s.isEmpty || (int.tryParse(s) ?? 0) > 0
+                          ? null
+                          : '请输入正整数',
+                    );
+                    if (mounted && text != null) {
+                      apply(() => s.limit = int.tryParse(text) ?? 0);
+                    }
+                  }, value: s.limit == 0 ? '持续' : '${s.limit} 期'),
+                _Option(
+                  '到期自动记账',
+                  () => apply(() => s.auto = !s.auto),
+                  flag: s.auto,
+                ),
+                _Option(
+                  '提醒',
+                  () => apply(() => s.remind = !s.remind),
+                  flag: s.remind,
+                ),
+                if (s.remind)
+                  _Option('提前', () async {
+                    final n = await owner.choice('提前提醒', [
+                      for (int i in [0, 1, 3, 7]) (i, i == 0 ? '当天' : '$i 天'),
+                    ], current: s.lead);
+                    if (mounted && n != null) apply(() => s.lead = n);
+                  }, value: s.lead == 0 ? '当天' : '${s.lead} 天'),
+                if (s.remind && !owner.remindersEnabled)
+                  _Option(
+                    '账单提醒',
+                    () async {
+                      await owner.reminderPage();
+                      if (mounted) apply(() {});
+                    },
+                    value: '未开启',
+                    icon: Icons.notifications_none_rounded,
+                  ),
+              ],
+              note: s.auto && owner.book.options['postDue'] != true
+                  ? '请在计划设置中开启自动记账'
+                  : null,
+            ),
+        ],
       ),
     );
   }
@@ -918,11 +1097,20 @@ class _ReceiptDateInputState extends State<_ReceiptDateInput> {
                         duration: speed(198),
                         switchInCurve: Curves.easeOutCubic,
                         switchOutCurve: Curves.easeInCubic,
-                        child: clock ? wheels() : calendar(),
+                        child: scheduling
+                            ? planOptions()
+                            : Column(
+                                key: ValueKey(clock),
+                                children: [
+                                  Expanded(
+                                    child: clock ? wheels() : calendar(),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  shortcuts(),
+                                ],
+                              ),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    shortcuts(),
                   ],
                   const SizedBox(height: 14),
                   _ReceiptAction('完成', submit, key: const Key('date-confirm')),
@@ -1116,18 +1304,23 @@ class _YearRulerState extends State<_YearRuler> {
 }
 
 class _InputTicketFill extends CustomPainter {
-  const _InputTicketFill(this.color, this.rule);
+  const _InputTicketFill(this.color, this.rule, this.withSchedule);
   final Color color, rule;
+  final bool withSchedule;
   @override
   void paint(Canvas c, Size s) {
-    final x = s.width * .63;
+    final splits = withSchedule ? const [.44, .76] : const [.63];
     final p = Path()
       ..fillType = PathFillType.evenOdd
       ..addRRect(
         RRect.fromRectAndRadius(Offset.zero & s, const Radius.circular(20)),
-      )
-      ..addOval(Rect.fromCircle(center: Offset(x, 0), radius: 7))
-      ..addOval(Rect.fromCircle(center: Offset(x, s.height), radius: 7));
+      );
+    for (final split in splits) {
+      final x = s.width * split;
+      p
+        ..addOval(Rect.fromCircle(center: Offset(x, 0), radius: 7))
+        ..addOval(Rect.fromCircle(center: Offset(x, s.height), radius: 7));
+    }
     c.save();
     c.clipRect(Offset.zero & s);
     c.drawPath(p, Paint()..color = color);
@@ -1135,14 +1328,19 @@ class _InputTicketFill extends CustomPainter {
     final pen = Paint()
       ..color = rule.withValues(alpha: .36)
       ..strokeWidth = 1.25;
-    for (double y = 13; y < s.height - 13; y += 9) {
-      c.drawLine(Offset(x, y), Offset(x, y + 5), pen);
+    for (final split in splits) {
+      final x = s.width * split;
+      for (double y = 13; y < s.height - 13; y += 9) {
+        c.drawLine(Offset(x, y), Offset(x, y + 5), pen);
+      }
     }
   }
 
   @override
   bool shouldRepaint(_InputTicketFill old) =>
-      old.color != color || old.rule != rule;
+      old.color != color ||
+      old.rule != rule ||
+      old.withSchedule != withSchedule;
 }
 
 class _TimeTicks extends CustomPainter {

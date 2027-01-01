@@ -1,407 +1,372 @@
 part of 'main.dart';
 
 extension _ClassicMetrics on _OverviewState {
+  String _miniTitle(BuildContext ctx, _Indicator id) => switch (id) {
+    _Indicator.due => ctx.english ? 'Upcoming bills' : '近期账单',
+    _Indicator.debts => ctx.english ? 'To repay' : id.title,
+    _Indicator.balance => ctx.english ? 'Monthly balance' : id.title,
+    _Indicator.gaps => ctx.english ? 'Shortfall' : id.title,
+    _ => ctx.uiLabel(id.title),
+  };
+
+  Color _miniTone(BuildContext ctx, _Indicator id) => switch (id) {
+    _Indicator.gaps || _Indicator.debts =>
+      ctx.dark ? const Color(0xffffa27d) : const Color(0xffab380d),
+    _Indicator.balance || _Indicator.income => ctx.positive,
+    _Indicator.week =>
+      ctx.dark ? const Color(0xffa5a9ff) : const Color(0xff5255c5),
+    _ => ctx.link,
+  };
+
   Future<_Indicator?> classicPickMini(
     int side,
     _Indicator selected,
     _Indicator paired,
   ) {
-    final accounts = book.position(),
-        month = Period.month.at(0),
-        week = book.rangeFor(Period.week);
-    final upcoming = book.scheduledExpense(0, 29, target: book.base);
-    final financials = stats.forBook(book);
-    String total(int n) => book.displayUnits(n, compact: true);
-    final choices = [
-      (
-        _Indicator.week,
-        '本周支出',
-        '这一周每天花了多少',
-        total(financials.sum(week, 0)),
-        const Color(0xff5a5ed7),
-      ),
-      (
-        _Indicator.net,
-        '净资产',
-        '余额不够时显示账单缺口',
-        cash(accounts.net, book.base),
-        const Color(0xff197efa),
-      ),
-      (
-        _Indicator.balance,
-        '本月结余',
-        '这个月的收入减支出',
-        total(financials.net(month)),
-        const Color(0xff15864d),
-      ),
-      (
-        _Indicator.due,
-        '近期账单',
-        '30 天内要扣的周期账单',
-        total(upcoming),
-        const Color(0xffbc4e2c),
-      ),
-      (
-        _Indicator.debts,
-        '还要还',
-        '信用卡和欠款一共多少',
-        cash(accounts.debts, book.base),
-        const Color(0xffd45128),
-      ),
+    const choices = [
+      _Indicator.week,
+      _Indicator.net,
+      _Indicator.balance,
+      _Indicator.due,
+      _Indicator.debts,
     ];
-    return receiptPanel<_Indicator>(
-      (ctx) => SingleChildScrollView(
+    return receiptPanel<_Indicator>((ctx) {
+      final stacked =
+          MediaQuery.sizeOf(ctx).width < 355 ||
+          MediaQuery.textScalerOf(ctx).scale(14) > 18 ||
+          ctx.english;
+      Widget choice(_Indicator opt) {
+        final tone = _miniTone(ctx, opt);
+        final reading = _indicatorReading(opt);
+        final title = fitText(
+          _miniTitle(ctx, opt),
+          type(15.5, weight: strong, color: ctx.text),
+          alignment: Alignment.centerLeft,
+        );
+        final price = fitText(
+          reading.label,
+          type(14, color: ctx.secondary, weight: semibold),
+          alignment: stacked ? Alignment.centerLeft : Alignment.centerRight,
+        );
+        return Semantics(
+          selected: selected == opt,
+          button: true,
+          child: GestureDetector(
+            key: Key('metric-${opt.name}'),
+            onTap: () {
+              if (ModalRoute.of(ctx)?.isCurrent == true) {
+                Navigator.pop(ctx, opt);
+              }
+            },
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 61),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                color: selected == opt
+                    ? ctx.link.withValues(alpha: ctx.dark ? .14 : .07)
+                    : null,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    height: 40,
+                    width: 40,
+                    decoration: BoxDecoration(
+                      color: tone.withValues(alpha: ctx.dark ? .14 : .1),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(opt.icon, size: 21, color: tone),
+                  ),
+                  const SizedBox(width: 12),
+                  if (stacked)
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [title, const SizedBox(height: 3), price],
+                      ),
+                    )
+                  else ...[
+                    Expanded(flex: 4, child: title),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 5, child: price),
+                  ],
+                  if (paired == opt || selected == opt) ...[
+                    const SizedBox(width: 9),
+                    if (paired == opt)
+                      Text(
+                        ctx.english ? 'Swap' : '对调',
+                        style: type(13, color: ctx.link, weight: semibold),
+                      )
+                    else
+                      Icon(Icons.check_rounded, size: 20, color: ctx.link),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
+      return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: Column(
           children: [
             const _ReceiptGrip(dismissible: true),
             Text(
-              '${side == 0 ? '左' : '右'}边这张放什么',
+              ctx.uiLabel(side == 0 ? '左边小卡' : '右边小卡'),
               style: type(18, weight: strong),
             ),
             const SizedBox(height: 12),
-            for (final (opt, title, detail, price, tone) in choices)
-              Semantics(
-                selected: selected == opt,
-                button: true,
-                child: GestureDetector(
-                  key: Key('metric-${opt.name}'),
-                  onTap: () {
-                    if (ModalRoute.of(ctx)?.isCurrent == true) {
-                      Navigator.pop(ctx, opt);
-                    }
-                  },
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 61),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected == opt ? ctx.sheet : null,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          height: 42,
-                          width: 42,
-                          decoration: BoxDecoration(
-                            color: tone.withValues(alpha: ctx.dark ? .22 : .1),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(opt.icon, size: 21, color: tone),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          flex: 5,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              fitText(
-                                title,
-                                type(15.6, weight: strong),
-                                alignment: Alignment.centerLeft,
-                              ),
-                              const SizedBox(height: 2),
-                              SizedBox(
-                                height: 17,
-                                child: fitText(
-                                  paired == opt
-                                      ? '${side == 0 ? '右' : '左'}边正放着它，选了就对调'
-                                      : detail,
-                                  type(12.2, color: ctx.secondary),
-                                  alignment: Alignment.centerLeft,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          flex: 3,
-                          child: fitText(
-                            hidden ? '••••' : price,
-                            type(14, color: ctx.secondary, weight: semibold),
-                            alignment: Alignment.centerRight,
-                          ),
-                        ),
-                        if (selected == opt) ...[
-                          const SizedBox(width: 9),
-                          Icon(Icons.check_rounded, size: 20, color: ctx.link),
-                        ],
-                      ],
+            for (final opt in choices) choice(opt),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget classicMini(
+    int side,
+    _Indicator id,
+    _IndicatorReading reading,
+    VoidCallback open,
+  ) {
+    final warning = id == _Indicator.gaps;
+    final en = context.english;
+    final tone = _miniTone(context, id);
+    final ink = warning || id == _Indicator.debts ? tone : context.text;
+    final count = reading.count;
+    final caption = switch (id) {
+      _Indicator.gaps =>
+        en ? '${gapCards.length} low' : '${gapCards.length} 张不足',
+      _Indicator.net =>
+        en ? '${book.usable.length} accounts' : '${book.usable.length} 个账户',
+      _Indicator.due => en ? 'Next 30 days' : '30 天内',
+      _Indicator.day when weeklyFocus => en ? 'This week' : '本周',
+      _Indicator.debts => en ? '$count due' : '$count 笔待还',
+      _Indicator.yearly => '${today.year}',
+      _ => context.monthTitle(today),
+    };
+    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final week = id == _Indicator.week;
+    final cards = warning
+        ? gapCards.keys
+        : id == _Indicator.net
+        ? book.usable
+        : const <Account>[];
+    final marks = cards.take(3).toList();
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        key: Key('indicator-$side'),
+        onLongPress: () {
+          tick();
+          pickIndicator(side);
+        },
+        onTap: open,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          height: large ? 157 : 135,
+          padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+          decoration: BoxDecoration(
+            color: context.surface,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: classicShadow,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: fitText(
+                      _miniTitle(context, id),
+                      type(14, weight: semibold, color: context.secondary),
+                      alignment: Alignment.centerLeft,
                     ),
                   ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: context.secondary,
+                    size: 17,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              SizedBox(
+                height: large ? 36 : 29,
+                child: fitText(
+                  reading.label,
+                  type(22, color: ink, weight: strong),
+                  alignment: Alignment.centerLeft,
                 ),
               ),
-          ],
+              if (week)
+                Expanded(child: _weeklyColumns(reading.incomplete))
+              else ...[
+                const Spacer(),
+                Row(
+                  children: [
+                    if (marks.isEmpty)
+                      Icon(id.icon, size: 21, color: tone)
+                    else
+                      SizedBox(
+                        width: 25 + 7.0 * (marks.length - 1),
+                        height: 19,
+                        child: Stack(
+                          children: [
+                            for (int i = marks.length - 1; i >= 0; i--)
+                              Positioned(
+                                left: i * 7.0,
+                                width: 25,
+                                height: 18,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        _plastics[marks[i].style %
+                                                _plastics.length]
+                                            .$1,
+                                        _plastics[marks[i].style %
+                                                _plastics.length]
+                                            .$2,
+                                      ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(4.5),
+                                    border: Border.all(
+                                      color: context.surface,
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: fitText(
+                        caption,
+                        type(12.4, color: context.secondary),
+                        alignment: Alignment.centerRight,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget classicMini(int side, _Indicator id, String label, VoidCallback open) {
-    final warning = id == _Indicator.gaps;
-    final cards = (warning ? gapCards.keys : book.usable).take(3).toList();
-    final ink = warning || id == _Indicator.debts
-        ? (context.dark ? const Color(0xffff8856) : const Color(0xffbb400b))
-        : id == _Indicator.balance
-        ? context.positive
-        : context.text;
-    final all = book.position();
-    final gapFraction = gapCards.isEmpty
-        ? 0.0
-        : gapTotal() /
-              math.max(
-                1,
-                gapCards.keys.fold<int>(
-                  gapTotal(),
-                  (n, a) =>
-                      n +
-                      (book.convert(math.max(0, book.balance(a.id)), a.unit) ??
-                          0),
-                ),
-              );
-    final ratio = warning
-        ? gapFraction
-        : all.assets / (math.max(1, all.assets + all.debts));
-    final caption = switch (id) {
-      _Indicator.gaps => '${gapCards.length} 张不足',
-      _Indicator.net => '${book.usable.length} 个账户',
-      _Indicator.due => '30 天内',
-      _Indicator.day when weeklyFocus => '本周',
-      _Indicator.debts =>
-        '${book.obligations.where((a) => a.type.debtLike).length} 笔负债',
-      _ => '${today.month}月',
-    };
-    return GestureDetector(
-      key: Key('indicator-$side'),
-      onLongPress: () {
-        tick();
-        pickIndicator(side);
-      },
-      onTap: open,
-      child: Container(
-        height: 135,
-        padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
-        decoration: BoxDecoration(
-          color: context.surface,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: classicShadow,
-        ),
-        child: id == _Indicator.week
-            ? _weeklyColumns(label)
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+  // The chart and total both describe posted spending only. A refund can
+  // put an entire day below zero, so preserve a shared zero line.
+  Widget _weeklyColumns(bool incomplete) {
+    final week = book.rangeFor(Period.week);
+    final amounts = stats.forBook(book);
+    final displayed = !hidden && !incomplete;
+    final values = [
+      for (int d = week.start; d <= week.end; d++)
+        displayed ? amounts.sum(DaySpan(d, d), 0) : 0,
+    ];
+    final high = values.fold<int>(0, math.max),
+        low = values.fold<int>(0, math.min);
+    final extent = math.max(1, high - low);
+    final zero = low == 0 ? 1.0 : high / extent;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          for (final (i, value) in values.indexed)
+            Expanded(
+              child: Column(
                 children: [
-                  Row(
-                    children: [
-                      if (cards.isNotEmpty && (warning || id == _Indicator.net))
-                        SizedBox(
-                          width: 52,
-                          height: 26,
-                          child: Stack(
-                            children: [
-                              for (int i = cards.length - 1; i >= 0; i--)
-                                Positioned(
-                                  top: 0,
-                                  left: i * 10.0,
-                                  width: 30,
-                                  height: 25,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          _plastics[cards[i].style %
-                                                  _plastics.length]
-                                              .$1,
-                                          _plastics[cards[i].style %
-                                                  _plastics.length]
-                                              .$2,
-                                        ],
-                                      ),
-                                      borderRadius: BorderRadius.circular(5.5),
-                                      border: Border.all(
-                                        color: Colors.white,
-                                        width: 1.2,
-                                      ),
-                                      boxShadow: classicShadow,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        )
-                      else
-                        Icon(id.icon, size: 23, color: ink),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: fitText(
-                          caption,
-                          type(12.4, color: context.secondary),
-                          alignment: Alignment.centerRight,
+                  Expanded(
+                    child: SizedBox(
+                      width: 9,
+                      child: CustomPaint(
+                        painter: _DayLevel(
+                          value / extent,
+                          zero,
+                          context.dark,
+                          context.positive,
                         ),
                       ),
-                    ],
-                  ),
-                  const Spacer(),
-                  SizedBox(
-                    height: 17,
-                    child: fitText(
-                      id == _Indicator.due ? '近期账单' : id.title,
-                      type(12.4, color: context.secondary),
-                      alignment: Alignment.centerLeft,
                     ),
                   ),
+                  const SizedBox(height: 4),
                   SizedBox(
-                    height: 30,
-                    child: warning
-                        ? Amount(
-                            book.inBase(gapTotal()),
-                            unit: book.base,
-                            hidden: hidden,
-                            align: Alignment.centerLeft,
-                            size: 25,
-                            color: ink,
-                          )
-                        : fitText(
-                            label,
-                            type(23, color: ink, weight: strong),
-                            alignment: Alignment.centerLeft,
-                          ),
-                  ),
-                  const SizedBox(height: 7),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      minHeight: 6,
-                      value: hidden ? 0 : unit(ratio),
-                      color: ink.withValues(alpha: .79),
-                      backgroundColor: context.text.withValues(alpha: .09),
+                    height: 15,
+                    child: fitText(
+                      _weekdayLabel(dateAt(week.start + i)),
+                      type(
+                        11.5,
+                        weight: week.start + i == 0 ? strong : FontWeight.w500,
+                        color: week.start + i == 0
+                            ? context.text
+                            : context.secondary,
+                      ),
                     ),
                   ),
                 ],
               ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _weeklyColumns(String label) {
-    final week = book.rangeFor(Period.week);
-    final days = book.trend(week, stats.forBook(book), target: book.base);
-    final peak = days.fold<int>(1, (n, e) => math.max(n, e.paid + e.due));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Text('本周', style: type(12.6, color: context.secondary)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: fitText(
-                label,
-                type(14, weight: strong),
-                alignment: Alignment.centerRight,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 9),
-        Expanded(
-          child: Row(
-            children: [
-              for (final d in days)
-                Expanded(
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: SizedBox(
-                          width: 9,
-                          child: CustomPaint(
-                            painter: _DayLevel(
-                              hidden ? 0 : d.paid / peak,
-                              hidden ? 0 : d.due / peak,
-                              context.dark,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      SizedBox(
-                        height: 13,
-                        child: fitText(
-                          d.label,
-                          type(
-                            11.1,
-                            weight: d.range.start == 0
-                                ? strong
-                                : FontWeight.w500,
-                            color: d.range.start == 0
-                                ? context.text
-                                : context.secondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+  String _weekdayLabel(DateTime d) => context.english
+      ? MaterialLocalizations.of(context).narrowWeekdays[d.weekday % 7]
+      : week(d).substring(1);
 }
 
 class _DayLevel extends CustomPainter {
-  const _DayLevel(this.actual, this.plan, this.dark);
-  final double actual, plan;
+  const _DayLevel(this.amount, this.zero, this.dark, this.credit);
+  final double amount, zero;
   final bool dark;
+  final Color credit;
+
   @override
   void paint(Canvas c, Size size) {
-    final w = size.width,
-        h = size.height,
-        blue = dark ? const Color(0xff8387ff) : const Color(0xff585dda);
-    final full = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(w / 2),
-    );
-    c.drawRRect(
-      full,
-      Paint()..color = dark ? const Color(0xff3b3b41) : const Color(0xfff4f4f6),
-    );
-    final paid = actual == 0 ? 0.0 : math.min(h, math.max(4.0, h * actual));
-    if (plan > 0) {
-      c.save();
-      final top = math.max(0.0, h - paid - math.max(4.0, plan * h));
-      final clip = RRect.fromRectAndRadius(
-        Rect.fromLTRB(0, top, w, h - paid),
-        Radius.circular(w / 2),
-      );
-      c.clipRRect(clip);
-      final strokes = Paint()
-        ..color = dark ? const Color(0xff93b3ff) : const Color(0xff3c80ff)
-        ..strokeWidth = 2;
-      for (double y = h - paid + w; y >= top; y -= 4) {
-        c.drawLine(Offset(0, y), Offset(w, y - w), strokes);
-      }
-      c.restore();
-    }
-    if (paid > 0) {
+    final paint = Paint()
+      ..color = dark ? const Color(0xff3b3b41) : const Color(0xffeef0f5);
+    final radius = Radius.circular(size.width / 2);
+    c.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, radius), paint);
+    final baseline = zero * size.height;
+    if (amount != 0) {
+      final height = math.max(3.0, amount.abs() * size.height);
+      final start = amount < 0 ? baseline : math.max(0.0, baseline - height);
+      final end = amount < 0
+          ? math.min(size.height, baseline + height)
+          : baseline;
+      paint.color = amount < 0
+          ? credit
+          : dark
+          ? const Color(0xff9399ff)
+          : const Color(0xff585dda);
       c.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTRB(0, h - paid, w, h),
-          Radius.circular(w / 2),
+          Rect.fromLTRB(0, start, size.width, end),
+          radius,
         ),
-        Paint()..color = blue,
+        paint,
       );
+    }
+    if (zero < 1) {
+      paint.color = dark ? const Color(0xffa7a8af) : const Color(0xff7f8494);
+      c.drawLine(Offset(-1, baseline), Offset(size.width + 1, baseline), paint);
     }
   }
 
   @override
   bool shouldRepaint(_DayLevel old) =>
-      actual != old.actual || plan != old.plan || dark != old.dark;
+      amount != old.amount ||
+      zero != old.zero ||
+      dark != old.dark ||
+      credit != old.credit;
 }

@@ -278,16 +278,18 @@ Future<MarkArt> prepareMark(
 }
 
 extension _FindEmblems on _OverviewState {
-  Future<String?> getMark({String query = ''}) => surface<String>(
-    (_) => _MarkPicker(this, query),
-    routeName: 'online-mark',
-  );
+  Future<String?> getMark({String query = '', bool reset = false}) =>
+      surface<String>(
+        (_) => _MarkPicker(this, query.split(' · ').first, reset),
+        routeName: 'online-mark',
+      );
 }
 
 typedef _FoundArt = ({String name, String via, MarkArt image});
 
 class _MarkPicker extends StatefulWidget {
-  const _MarkPicker(this.owner, this.query);
+  const _MarkPicker(this.owner, this.query, this.reset);
+  final bool reset;
   final String query;
   final _OverviewState owner;
   @override
@@ -302,8 +304,70 @@ class _MarkPickerState extends State<_MarkPicker> {
   bool waiting = false, asking = false;
   String? status;
   _OverviewState get host => widget.owner;
+
+  @override
+  void initState() {
+    super.initState();
+    host.brandStore?.addListener(_cacheChanged);
+  }
+
+  void _cacheChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> photo() async {
+    try {
+      final image = await device.invokeMethod<String>('pickEmblem');
+      if (mounted && image != null) Navigator.pop(context, image);
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => status = e.message ?? '图片无法读取');
+    } on MissingPluginException {
+      if (mounted) setState(() => status = '无法打开相册');
+    }
+  }
+
+  Iterable<_FoundArt> local() sync* {
+    final q = field.text.trim().toLowerCase();
+    final brand = brandForTitle(q);
+    final seen = <Uint8List>[];
+    bool unique(Uint8List bytes) {
+      if (seen.any((item) => listEquals(item, bytes))) return false;
+      seen.add(bytes);
+      return true;
+    }
+
+    for (final item in [
+      ...host.book.titleMarks.entries,
+      for (final c in host.book.categories)
+        if (c.emblem.isNotEmpty) MapEntry(c.name, c.emblem),
+      for (final a in host.book.accounts)
+        if (a.emblem.isNotEmpty) MapEntry(a.name, a.emblem),
+    ]) {
+      if (!item.key.toLowerCase().contains(q) &&
+          (brand == null || brandForTitle(item.key) != brand)) {
+        continue;
+      }
+      final bytes = base64Decode(item.value);
+      if (!unique(bytes)) continue;
+      yield (
+        name: item.key,
+        via: '我的图标',
+        image: (original: bytes, lifted: null),
+      );
+    }
+    final cache = host.brandStore;
+    if (cache == null) return;
+    for (final b in cache.cachedMatches(q)) {
+      final data = cache.slot(b).value!;
+      if (unique(data)) {
+        yield (name: b.name, via: '已下载', image: (original: data, lifted: null));
+      }
+    }
+  }
+
   @override
   void dispose() {
+    host.brandStore?.removeListener(_cacheChanged);
     field.dispose();
     task?.cancel();
     super.dispose();
@@ -454,6 +518,10 @@ class _MarkPickerState extends State<_MarkPicker> {
   @override
   Widget build(BuildContext context) {
     final ready = field.text.trim().isNotEmpty;
+    final choices = <_FoundArt>[
+      if (source == null) ...local().take(ready ? 12 : 6),
+      ...results,
+    ];
     return Scaffold(
       backgroundColor: context.sheet,
       body: SafeArea(
@@ -471,7 +539,21 @@ class _MarkPickerState extends State<_MarkPicker> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text('在线搜图', style: type(23, weight: strong)),
+                  child: Text(
+                    context.uiLabel('选择图标'),
+                    style: type(22, weight: strong),
+                  ),
+                ),
+                if (widget.reset)
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, ''),
+                    child: Text(context.uiLabel('恢复默认')),
+                  ),
+                IconButton(
+                  key: const Key('mark-photo'),
+                  icon: const Icon(LucideIcons.image_plus),
+                  tooltip: context.english ? 'Import photo' : '相册导入',
+                  onPressed: photo,
                 ),
               ],
             ),
@@ -483,7 +565,8 @@ class _MarkPickerState extends State<_MarkPicker> {
                     key: const Key('mark-query'),
                     controller: field,
                     autocorrect: false,
-                    enableSuggestions: false,
+                    enableSuggestions: true,
+                    enableIMEPersonalizedLearning: false,
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => search(),
                     onChanged: (_) => setState(clearResults),
@@ -499,7 +582,7 @@ class _MarkPickerState extends State<_MarkPicker> {
                         borderRadius: BorderRadius.circular(17),
                         borderSide: BorderSide.none,
                       ),
-                      hintText: '品牌名或网站域名',
+                      hintText: context.uiLabel('品牌或域名'),
                       hintStyle: type(15, color: context.secondary),
                       suffixIcon: ready
                           ? IconButton(
@@ -517,7 +600,7 @@ class _MarkPickerState extends State<_MarkPicker> {
                 TextButton(
                   key: const Key('mark-go'),
                   onPressed: ready && !waiting ? search : null,
-                  child: const Text('搜索'),
+                  child: Text(context.uiLabel('在线搜图')),
                 ),
               ],
             ),
@@ -527,7 +610,7 @@ class _MarkPickerState extends State<_MarkPicker> {
               child: Row(
                 children: [
                   for (final s in <MarkSource?>[null, ...MarkSource.values])
-                    chip(s?.title ?? '全部来源', () {
+                    chip(s?.title ?? context.uiLabel('全部来源'), () {
                       setState(() {
                         clearResults();
                         source = s;
@@ -539,7 +622,7 @@ class _MarkPickerState extends State<_MarkPicker> {
             ),
             const SizedBox(height: 10),
             if (waiting) const LinearProgressIndicator(minHeight: 2),
-            if (results.isNotEmpty)
+            if (choices.isNotEmpty)
               LayoutBuilder(
                 builder: (c, box) {
                   final width =
@@ -553,7 +636,7 @@ class _MarkPickerState extends State<_MarkPicker> {
                   return Wrap(
                     runSpacing: 10,
                     children: [
-                      for (final item in results)
+                      for (final item in choices)
                         Semantics(
                           button: true,
                           child: GestureDetector(
@@ -588,7 +671,7 @@ class _MarkPickerState extends State<_MarkPicker> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      item.via,
+                                      context.uiLabel(item.via),
                                       style: type(11.5, color: c.secondary),
                                       textAlign: TextAlign.center,
                                     ),
@@ -663,11 +746,6 @@ class _MarkPickerState extends State<_MarkPicker> {
                 ],
               ),
             ],
-            const SizedBox(height: 22),
-            Text(
-              '只查询你选的品牌或域名。选中的图标保存在账本里，离线也能查看。',
-              style: type(12.8, color: context.secondary, height: 1.5),
-            ),
           ],
         ),
       ),
@@ -675,43 +753,18 @@ class _MarkPickerState extends State<_MarkPicker> {
   }
 }
 
-Widget? titleMark(LedgerBook book, String title, double size) {
-  final encoded = book.titleMarks[title];
-  if (encoded == null) return null;
-  return BrandTile(base64Decode(encoded), size, key: ValueKey(encoded));
-}
-
 extension _TitleMarks on _OverviewState {
   Widget titleMarkRow(String title) => _BillLine(
     '商户图标',
-    book.titleMarks.containsKey(title) ? '更换' : '在线搜图',
-    icon: titleMark(book, title, 20),
+    '更换',
+    icon: _BillIcon(title, 20, book: book),
     tap: () async {
-      final originalBook = book;
-      final choice = await serviceSheet<bool>(
-        (ctx) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            serviceTitle('更改「$title」的图标'),
-            Text('仅影响这个账本里的同名流水和订阅。', style: type(13, color: ctx.secondary)),
-            const SizedBox(height: 12),
-            _ServiceRow(
-              '在线搜图',
-              () => Navigator.pop(ctx, true),
-              icon: Icons.image_search_rounded,
-            ),
-            if (book.titleMarks.containsKey(title))
-              _ServiceRow(
-                '恢复默认图标',
-                () => Navigator.pop(ctx, false),
-                icon: Icons.restart_alt_rounded,
-              ),
-          ],
-        ),
+      final current = book;
+      final image = await getMark(
+        query: title,
+        reset: book.titleMarks.containsKey(title),
       );
-      if (!mounted || choice == null) return;
-      final image = choice ? await getMark() : '';
-      if (!mounted || image == null || !identical(originalBook, book)) return;
+      if (!mounted || image == null || !identical(current, book)) return;
       try {
         book.setTitleMark(title, image);
         mutate(() {});

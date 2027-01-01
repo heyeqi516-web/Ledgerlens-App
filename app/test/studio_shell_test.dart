@@ -1,3 +1,5 @@
+import 'hold_harness.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
 import 'package:ledger/main.dart';
@@ -76,6 +78,7 @@ void main() {
       await t.dragFrom(t.getCenter(id('tab-0')), const Offset(201, 0));
       await t.pumpAndSettle();
       expect(o.tab, 3);
+      await selectQuickHold(t);
       await t.longPress(id('tab-2'));
       await t.pumpAndSettle();
       expect(id('quick-manage'), findsOneWidget);

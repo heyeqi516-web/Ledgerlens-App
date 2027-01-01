@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="112dp"
+    android:minResizeHeight="48dp"
+    android:maxResizeWidth="560dp"
+    android:maxResizeHeight="320dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/ledger_widget_month_preview"
+    android:previewLayout="@layout/ledger_widget_month_preview"
+    android:previewImage="@drawable/ledger_widget_today_card"
+    android:description="@string/ledger_widget_month_hint"
+    android:widgetCategory="home_screen" />

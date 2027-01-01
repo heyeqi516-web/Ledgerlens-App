@@ -6,7 +6,8 @@ import 'package:ledger/book.dart';
 import 'pass_test.dart' show png;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ledger/main.dart' show liftMarkBorder;
+import 'package:ledger/main.dart'
+    show liftMarkBorder, resolvedMark, brandForTitle;
 import 'package:ledger/services.dart';
 import 'package:material_ui/material_ui.dart' hide Flow;
 
@@ -15,6 +16,30 @@ import 'classic_ui_test.dart' show openAction;
 import 'overview_test.dart' show boot;
 
 void main() {
+  test('service plans, carrier names and category art all survive export', () {
+    final book = LedgerBook.showcase();
+    for (final name in [
+      'Google AI Pro',
+      'Google AI Pro · 工作',
+      'Google AI Pro (2 TB)',
+      'Google AI Pro（家庭版）',
+      'Google AI Pro 年付',
+      'Google AI Ultra',
+      'Gemini Pro',
+    ]) {
+      expect(brandForTitle(name)?.name, 'Gemini');
+    }
+    for (final name in ['中国电信宽带', '电信话费', '中国电信话费套餐 · 家庭']) {
+      expect(brandForTitle(name)?.name, '中国电信');
+    }
+    expect(brandForTitle('话费'), isNull);
+    book.setTitleMark('Gemini', png);
+    expect(resolvedMark(book, 'Google AI Pro · 工作'), png);
+    book.categories.first.emblem = png;
+    final copy = decodeBook(encodeBook(book));
+    expect(copy.categories.first.emblem, png);
+    expect(() => book.validateCategoryArt('bad'), throwsFormatException);
+  });
   test('merchant artwork is scoped to a ledger and survives export without changing postings', () {
     final book = LedgerBook.showcase();
     final prior = encodeBook(book);
@@ -112,7 +137,7 @@ void main() {
         night: true,
       );
       await openAction(t, '添加账户');
-      await showAndTap(t, '在线搜图');
+      await showAndTap(t, '选择图标');
       await t.enterText(find.byKey(const Key('mark-query')), '622234567890');
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('mark-go')));
@@ -124,7 +149,7 @@ void main() {
       await t.pumpAndSettle();
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
-      expect(find.text('在线搜图'), findsOneWidget);
+      expect(find.text('选择图标'), findsOneWidget);
       expect(find.byKey(const Key('photo-mark')), findsNothing);
       expect(t.takeException(), isNull);
     },

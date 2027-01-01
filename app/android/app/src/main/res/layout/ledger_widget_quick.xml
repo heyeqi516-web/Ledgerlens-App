@@ -1,0 +1,5 @@
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ledger_widget_summary" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:padding="1dp"
+    android:contentDescription="@string/ledger_widget_add" android:src="@drawable/ledger_widget_quick"
+    android:scaleType="fitCenter"/>

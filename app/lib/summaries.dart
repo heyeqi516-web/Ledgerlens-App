@@ -16,6 +16,10 @@ enum _Indicator {
   final IconData icon;
 }
 
+// Both the picker and the live tile describe the same accounts, period and
+// exchange-rate coverage. Counts are only meaningful for grouped measures.
+typedef _IndicatorReading = ({String label, int count, bool incomplete});
+
 extension _Indicators on _OverviewState {
   _Indicator indicatorType(int side) => _Indicator.values.firstWhere(
     (v) => prefs['indicator.$side'] == v.name,
@@ -48,82 +52,128 @@ extension _Indicators on _OverviewState {
     setPreference('indicator.$side', selection.name);
   }
 
+  DaySpan _indicatorSpan(_Indicator id) => switch (id) {
+    _Indicator.week => book.rangeFor(Period.week),
+    _Indicator.yearly => Period.year.at(0),
+    _Indicator.due => DaySpan(0, classic ? 29 : 6),
+    _ => Period.month.at(0),
+  };
+
+  _IndicatorReading _indicatorReading(_Indicator id, {BudgetStatus? budget}) {
+    _IndicatorReading show(
+      String label, {
+      int count = 0,
+      bool incomplete = false,
+    }) => (
+      label: hidden ? '••••' : label,
+      count: count,
+      incomplete: !hidden && incomplete,
+    );
+    _IndicatorReading unpriced() =>
+        show(context.english ? 'Rate needed' : '待补报价', incomplete: true);
+    final period = _indicatorSpan(id);
+    switch (id) {
+      case _Indicator.debts:
+        final debts = _openDebts;
+        return show(_debtTotal(debts), count: debts.length);
+      case _Indicator.gaps:
+        if (gapCards.keys.any((a) => book.rate(a.unit) == null)) {
+          return unpriced();
+        }
+        return show(book.showTotal(gapTotal()));
+      case _Indicator.net:
+        final accounts = book.position();
+        if (accounts.missing.isNotEmpty) return unpriced();
+        return show(cash(accounts.net, book.base));
+      case _Indicator.day:
+        final daily = budget?.perDay;
+        if (daily == null) return show(context.english ? 'Set budget' : '设置预算');
+        final prices = budgetIndex.coverage(budget!.span, flow: Flow.expense);
+        return show(
+          prices.describe(
+            book.displayUnits(classic ? daily : book.inBase(daily)),
+          ),
+          incomplete: prices.missing > 0,
+        );
+      case _Indicator.due:
+        if (hidden) return show('');
+        final due = book
+            .upcoming(period.start, period.end)
+            .where((e) => e.intent == Flow.expense)
+            .toList();
+        final missing = due.where((e) => book.rate(e.unit) == null);
+        if (missing.any((e) => !e.hasQuote)) return unpriced();
+        final amount = book.displayUnits(book.costOf(due, target: book.base));
+        return show(missing.isEmpty ? amount : '≈$amount', count: due.length);
+      default:
+        final amounts = stats.forBook(book);
+        final flow = switch (id) {
+          _Indicator.balance => null,
+          _Indicator.income => Flow.income,
+          _ => Flow.expense,
+        };
+        final quote = amounts.coverage(period, flow: flow);
+        final total = flow == null
+            ? amounts.net(period)
+            : amounts.sum(period, flow == Flow.income ? 1 : 0);
+        return show(
+          quote.describe(book.displayUnits(total)),
+          incomplete: quote.missing > 0,
+        );
+    }
+  }
+
   Widget indicator(int side, BudgetStatus budget) {
     final pref = indicatorType(side);
     final typeId = classic && pref == _Indicator.net && gapCards.isNotEmpty
         ? _Indicator.gaps
         : pref;
-    final period = switch (typeId) {
-      _Indicator.week => book.rangeFor(Period.week),
-      _Indicator.yearly => Period.year.at(0),
-      _ => Period.month.at(0),
-    };
-    bool missing = false;
-    String value() {
-      if (hidden) return '••••';
-      if (typeId == _Indicator.gaps) return book.showTotal(gapTotal());
-      if (typeId == _Indicator.debts) {
-        return cash(book.position().debts, book.base);
-      }
-      if (typeId == _Indicator.net) {
-        final current = book.position();
-        missing = current.missing.isNotEmpty;
-        return cash(current.net, book.base);
-      }
-      if (typeId == _Indicator.day && budget.perDay == null) return '设置预算';
-      final amounts = stats.forBook(book);
-      final sum = switch (typeId) {
-        _Indicator.day =>
-          classic ? budget.perDay! : book.inBase(budget.perDay!),
-        _Indicator.balance => amounts.net(period),
-        _Indicator.income => amounts.sum(period, 1),
-        _Indicator.due => book.scheduledExpense(
-          0,
-          classic ? 29 : 6,
-          target: book.base,
-        ),
-        _ => amounts.sum(period, 0),
-      };
-      return book.displayUnits(sum);
-    }
-
-    final label = value();
+    final reading = _indicatorReading(typeId, budget: budget);
     void open() {
       switch (typeId) {
         case _Indicator.day:
-          budgetPage(weekly: classic && weeklyFocus);
+          if (classic) {
+            inspectBudget();
+          } else {
+            budgetPage();
+          }
           return;
         case _Indicator.gaps:
           if (classic && gapCards.isNotEmpty) {
-            showAccount(gapCards.keys.first);
+            gapList();
             return;
           }
           navigate(4, follow: true);
           return;
         case _Indicator.net:
-        case _Indicator.debts:
           navigate(4, follow: true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && tab == 4) toTop(4);
+          });
+          return;
+        case _Indicator.debts:
+          debtPage();
           return;
         case _Indicator.due:
           plansPage();
           return;
         default:
+          final period = _indicatorSpan(typeId);
           window.reset(
             period.start,
             period.end,
             typeId == _Indicator.income ? Flow.income : Flow.expense,
+            preset: typeId == _Indicator.week ? Period.week : null,
           );
           navigate(3, follow: true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && tab == 3) toTop(3);
+          });
       }
     }
 
     if (classic) {
-      return classicMini(
-        side,
-        typeId,
-        label,
-        typeId == _Indicator.week ? () => navigate(1, follow: true) : open,
-      );
+      return classicMini(side, typeId, reading, open);
     }
     return GestureDetector(
       key: Key('indicator-$side'),
@@ -152,7 +202,7 @@ extension _Indicators on _OverviewState {
                     alignment: Alignment.centerLeft,
                   ),
                 ),
-                if (missing)
+                if (reading.incomplete)
                   Icon(
                     Icons.info_outline_rounded,
                     size: 14,
@@ -170,7 +220,7 @@ extension _Indicators on _OverviewState {
             SizedBox(
               height: 25,
               child: fitText(
-                label,
+                reading.label,
                 type(20, spacing: -.4, weight: strong),
                 alignment: Alignment.centerLeft,
               ),

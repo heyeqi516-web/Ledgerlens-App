@@ -175,7 +175,7 @@ internal object BillAlarms {
     private fun allowed(context: Context): Boolean {
         if (needsRuntimePermission(context)) return false
         val manager = getManager(context)
-        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false
+        if (!manager.areNotificationsEnabled()) return false
         return Build.VERSION.SDK_INT < 26 ||
             manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
@@ -243,6 +243,7 @@ internal object BillAlarms {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val open = PendingIntent.getActivity(context, ALARM_ID, intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val visibleBody = if (!test && AppGate.enabled(context)) "解锁 Ledgerlens 查看账单" else body
             val live = key != null || test
             if (live && Build.VERSION.SDK_INT >= 36) {
                 builder.extras.putBoolean("android.requestPromotedOngoing", true)
@@ -252,7 +253,8 @@ internal object BillAlarms {
                 .setSmallIcon(R.drawable.ic_bill_reminder)
                 .setColor(0xffbf5838.toInt())
                 .setContentTitle(if (posted) "自动记账完成" else if (test) "Ledgerlens 通知测试" else "周期账单提醒")
-                .setContentText(body)
+                .setContentText(visibleBody)
+                .setStyle(Notification.BigTextStyle().bigText(visibleBody))
                 .setOngoing(live)
                 .setTimeoutAfterCompat(if (test) 30000L else 86400000L)
                 .setCategory(Notification.CATEGORY_REMINDER)

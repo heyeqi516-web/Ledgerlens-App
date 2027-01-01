@@ -676,7 +676,7 @@ extension _ObligationUi on _OverviewState {
                   ),
                 ],
                 note: auto && book.options['postDue'] != true
-                    ? '还需在「周期与计划」开启自动记账。'
+                    ? '还需在「周期账单」开启自动记账。'
                     : null,
               ),
               _Section([

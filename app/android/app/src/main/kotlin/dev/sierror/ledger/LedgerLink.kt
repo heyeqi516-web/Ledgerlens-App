@@ -31,7 +31,7 @@ import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 /** One foreground grant. The session bearer never enters persistent storage. */
-internal class LedgerLink(private val activity: Activity, private val channel: MethodChannel) {
+internal class LedgerLink(private val activity: Activity, private val channel: MethodChannel, private val allowed: () -> Boolean) {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var current: Session? = null
     private val expiry = Runnable { close() }
@@ -56,6 +56,7 @@ internal class LedgerLink(private val activity: Activity, private val channel: M
                 }
                 "start" -> {
                     close()
+                    if (!allowed()) { reply.error("locked","请先解锁账本",null); return@setMethodCallHandler }
                     val minutes = call.argument<Int>("minutes")?.takeIf { it in setOf(5,15,30,60) } ?: 15
                     val session = Session(minutes)
                     current = session

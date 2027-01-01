@@ -108,7 +108,7 @@ extension _CardManagement on _OverviewState {
         builder: (ctx, refresh) {
           final temp = Account(
             old?.id ?? '',
-            name,
+            book.accountLabel(name, kind, number, editing: old) ?? name,
             amount,
             type: kind,
             unit: unit,
@@ -151,7 +151,7 @@ extension _CardManagement on _OverviewState {
                             const SizedBox(width: 9),
                             Expanded(
                               child: fitText(
-                                name.isEmpty ? '账户名称' : name,
+                                name.isEmpty ? '账户名称' : temp.name,
                                 type(18, color: Colors.white, weight: strong),
                                 alignment: Alignment.centerLeft,
                               ),
@@ -401,10 +401,13 @@ extension _CardManagement on _OverviewState {
                 () {
                   name = name.trim();
                   number = number.trim();
-                  if (name.isEmpty ||
-                      book.accounts.any(
-                        (a) => a.id != old?.id && a.name == name,
-                      )) {
+                  final label = book.accountLabel(
+                    name,
+                    kind,
+                    number,
+                    editing: old,
+                  );
+                  if (label == null) {
                     refresh(() => error = '请填写不重复的账户名');
                     return;
                   }
@@ -417,8 +420,11 @@ extension _CardManagement on _OverviewState {
                     ctx,
                     Account(
                       old?.id ?? book.newId('a'),
-                      name,
+                      label,
                       amount,
+                      exactOpening: old?.unit == unit && old?.opening == amount
+                          ? old?.exactOpening
+                          : null,
                       type: kind,
                       unit: unit,
                       style: color,
@@ -433,6 +439,9 @@ extension _CardManagement on _OverviewState {
                       origin: old?.origin ?? '',
                       principal: old?.principal ?? 0,
                       emblem: old?.emblem ?? '',
+                      cardImage: old?.cardImage ?? '',
+                      bank: old?.bank,
+                      network: old?.network ?? CardNetwork.none,
                     ),
                   );
                 },
@@ -469,6 +478,7 @@ extension _CardManagement on _OverviewState {
             _Option(
               '编辑账户',
               () => Navigator.pop(ctx, 0),
+              key: const Key('account-edit-details'),
               icon: Icons.edit_outlined,
             ),
             if (a.track)
@@ -503,7 +513,7 @@ extension _CardManagement on _OverviewState {
                 icon: Icons.delete_outline_rounded,
                 danger: true,
               ),
-          ], note: '校正余额不计收支。归档后保留历史及净资产设置。'),
+          ], note: '归档保留历史和净资产设置'),
         ],
       ),
     );
@@ -512,6 +522,7 @@ extension _CardManagement on _OverviewState {
       case 0:
         await editAccount(old: a);
       case 1:
+        if (classic) return adjustCard(a);
         final value = await amountPanel(
           '校正余额',
           unit: a.unit,
@@ -566,7 +577,8 @@ extension _CardManagement on _OverviewState {
                     if (ctx.mounted) update(() {});
                   },
                   value: a.archived ? '已归档' : a.subtitle,
-                  icon: _AccountDesign(a).symbol,
+                  leading: _AccountEmblem(a, 32),
+                  key: Key('manage-account-${a.id}'),
                 ),
             ]),
             _Button(

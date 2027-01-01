@@ -10,6 +10,28 @@ import 'package:material_ui/material_ui.dart';
 import 'pass_test.dart' show png;
 
 void main() {
+  testWidgets(
+    'local marks share Flutter cache keys across sizes and rebuilds',
+    (t) async {
+      Future<ImageProvider> paint(String source, double size) async {
+        await t.pumpWidget(
+          MaterialApp(home: Center(child: BrandTile.stored(source, size))),
+        );
+        return t.widget<Image>(find.byType(Image)).image;
+      }
+
+      final a = await paint(png, 26);
+      final b = await paint(String.fromCharCodes(png.codeUnits), 42);
+      expect(a, equals(b));
+      expect(a.hashCode, b.hashCode);
+      expect(a.toString(), isNot(contains(png)));
+      final other = await paint('not an image', 42);
+      expect(other, isNot(equals(a)));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    },
+  );
+
   for (final dark in [true, false]) {
     testWidgets('opaque, theme-aware brand tiles in dark=$dark', (t) async {
       const names = [
@@ -42,6 +64,14 @@ void main() {
         final container = t.widget<Container>(
           find.descendant(of: tile, matching: find.byType(Container)),
         );
+        final shadow = find.descendant(
+          of: tile,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is CustomPaint && widget.painter != null,
+          ),
+        );
+        expect(shadow, findsOneWidget);
+        expect(t.getSize(shadow), const Size.square(42));
         final box = container.decoration! as BoxDecoration;
         final logo = t.widget<Image>(
           find.descendant(of: tile, matching: find.byType(Image)),

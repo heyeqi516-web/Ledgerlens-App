@@ -109,6 +109,31 @@ void main() {
     expect(state.detents.active, isFalse);
   });
 
+  testWidgets(
+    'a one-day ruler tap clicks only at the notch, also when reduced',
+    (t) async {
+      final calls = await listen(t);
+      final dynamic state = t.state(find.byType(Overview));
+      final ruler = find.byKey(const Key('ruler'));
+      final centre = t.getCenter(ruler);
+      const step = Offset(48, 0);
+      await t.tapAt(centre - step);
+      expect(calls, isEmpty);
+      await t.pumpAndSettle();
+      expect(state.day, -1);
+      expect(calls, [tick]);
+
+      state.change(() => state.reduced = true, local: true);
+      await t.pumpAndSettle();
+      await t.tapAt(centre + step);
+      expect(state.position.isAnimating, isFalse);
+      expect(state.day, 0);
+      await t.pumpAndSettle();
+      expect(calls, [tick, tick]);
+      expect(state.detents.active, isFalse);
+    },
+  );
+
   testWidgets('a tray flip uses the short press feedback on both sides', (
     t,
   ) async {

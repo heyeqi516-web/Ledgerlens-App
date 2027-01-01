@@ -161,6 +161,24 @@ class SpendingIndex {
   late final SpendingIndex budgetOnly = source.any((e) => e.excludeBudget)
       ? SpendingIndex(source.where((e) => !e.excludeBudget).toList())
       : this;
+  // Only posted income and expenses enter _days. This includes refunds and
+  // expenses excluded from the budget, even when no quote is available.
+  int? get firstPostingDay => _days.firstOrNull;
+
+  BudgetStatus indexedBudget(
+    LedgerBook book,
+    BudgetCycle cycle, {
+    int anchor = 0,
+  }) {
+    final span = cycle.span(book, anchor);
+    final spending = (_root ?? this).budgetOnly.forBook(book);
+    return BudgetStatus(
+      book.inBase(cycle.limit(book)),
+      spending.sum(span, 0),
+      span,
+    );
+  }
+
   SpendingIndex? _display;
   (LedgerBook, int, String, Quote?)? _displayKey;
 

@@ -1,0 +1,12 @@
+<resources>
+    <string name="ledger_widget_today">Today’s receipt</string>
+    <string name="ledger_widget_month">This month</string>
+    <string name="ledger_widget_today_hint">See today’s spending and add an entry</string>
+    <string name="ledger_widget_month_hint">See monthly totals and open the report</string>
+    <string name="ledger_widget_add">Add entry</string>
+    <string name="ledger_widget_income">Income　••••</string>
+    <string name="ledger_widget_quick">Add entry</string>
+    <string name="ledger_widget_quick_hint">Open a new entry</string>
+    <string name="ledger_widget_budget">Budget</string>
+    <string name="ledger_widget_budget_hint">See your weekly or monthly budget</string>
+</resources>

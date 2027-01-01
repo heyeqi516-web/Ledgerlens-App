@@ -21,8 +21,8 @@ class _DatePlate {
       header + _monthRows(first, weekStart) * step + 5;
   int firstDate(DateTime first) =>
       dayOffset(first) - (first.weekday - weekStart) % 7;
-  Rect cell(DateTime first, int d) {
-    final i = d - firstDate(first);
+  Rect cell(DateTime first, int d) => cellAt(d - firstDate(first));
+  Rect cellAt(int i) {
     return Rect.fromLTWH(
       i % 7 * column,
       header + (i ~/ 7) * step,
@@ -107,6 +107,7 @@ class _DatePlate {
 /// per size/weight, then moved with its date. No paragraph crosses ledgers.
 class _DatePrint {
   final _glyphs = <(String, double, int, FontWeight, String?), TextPainter>{};
+  int get cachedLabels => _glyphs.length;
   void clear() {
     for (final entry in _glyphs.values) {
       entry.dispose();
@@ -173,18 +174,83 @@ class _DatePrint {
   }
 }
 
+// The calendar and its legend share the actual symbols. Shapes must remain
+// distinct even on the selected day, where all marks are white.
+enum _DateMark {
+  dot,
+  dash,
+  ring,
+  card;
+
+  void draw(Canvas c, Offset center, Color color, {double scale = 1}) {
+    final pen = Paint()..color = color;
+    switch (this) {
+      case dot:
+        c.drawCircle(center, 1.85 * scale, pen);
+      case dash:
+        c.drawLine(
+          center - Offset(2.4 * scale, 0),
+          center + Offset(2.4 * scale, 0),
+          pen
+            ..strokeWidth = 1.7 * scale
+            ..strokeCap = StrokeCap.round,
+        );
+      case ring:
+        c.drawCircle(
+          center,
+          2.2 * scale,
+          pen
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.25 * scale,
+        );
+      case card:
+        c.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: center,
+              width: 7 * scale,
+              height: 5 * scale,
+            ),
+            Radius.circular(1.2 * scale),
+          ),
+          pen
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.1 * scale,
+        );
+        c.drawLine(
+          center - Offset(3.2 * scale, .75 * scale),
+          center + Offset(3.2 * scale, -.75 * scale),
+          pen..strokeWidth = .9 * scale,
+        );
+    }
+  }
+}
+
 class _DateInk {
-  _DateInk(BuildContext context, this.words, this.hidden, this.unitCode)
-    : text = context.text,
-      muted = context.secondary,
-      blue = context.link,
-      green = context.positive,
-      dark = context.dark,
-      family = Theme.of(context).textTheme.bodyMedium?.fontFamily;
+  _DateInk(
+    BuildContext context,
+    this.words,
+    this.hidden,
+    this.unitCode, {
+    this.onWater = false,
+  }) : text = onWater
+           ? Color(context.dark ? 0xfff6fbff : 0xff213140)
+           : context.text,
+       muted = onWater
+           ? Color(context.dark ? 0xffdfefff : 0xff465766)
+           : context.secondary,
+       blue = onWater
+           ? Color(context.dark ? 0xffa6d9ff : 0xff245582)
+           : context.link,
+       green = onWater
+           ? Color(context.dark ? 0xff92f4ce : 0xff11694f)
+           : context.positive,
+       dark = context.dark,
+       family = Theme.of(context).textTheme.bodyMedium?.fontFamily;
   final Color text, muted, blue, green;
   final String? family;
   final String unitCode;
-  final bool dark, hidden;
+  final bool dark, hidden, onWater;
   final _DatePrint words;
   Color get coral => dark ? const Color(0xffff977a) : const Color(0xffbd422c);
   Color get end => dark ? const Color(0xff387cd5) : const Color(0xff216bc5);
@@ -223,7 +289,7 @@ class _DateInk {
         Offset((i + .5) * grid.column, grid.header * .47),
         12.4 * grid.scale,
         (d >= 5 ? blue : muted).withValues(alpha: alpha),
-        weight: semibold,
+        weight: onWater ? FontWeight.w500 : semibold,
         width: grid.column - 4,
       );
     }
@@ -260,7 +326,12 @@ class _DateInk {
     final endcap = day == span?.start || day == span?.end;
     final current = day == 0;
     final on = span == null ? focused : endcap;
-    final tone = on
+    final wet = onWater && !compact && span == null;
+    final tone = wet && (on || current)
+        ? current
+              ? Color(dark ? 0xffffac99 : 0xffd43831)
+              : blue
+        : on
         ? Colors.white
         : current
         ? coral
@@ -273,7 +344,56 @@ class _DateInk {
     final pitch = box.center;
     final side = math.min(box.width - 3.5, box.height - 3);
     if (side < 1) return;
-    if (on || current && !included) {
+    final hasInk = !compact && !hidden && data != null;
+    final marked =
+        hasInk &&
+        (data.showExpense || data.earned > 0 || data.posted || data.pendingDay);
+    if (wet && (marked || on || current)) {
+      final w = math.min(box.width - (on ? 3 : 9), box.height - 4);
+      final h = math.min(w + (grid.scale - 1) * 12, box.height - 5);
+      if (w > 1 && h > 1) {
+        final rect = Rect.fromCenter(center: pitch, width: w, height: h);
+        final tile = RRect.fromRectAndRadius(rect, Radius.circular(w * .29));
+        final pen = Paint()
+          ..color = const Color(0xff19364e)
+              .withValues(alpha: reveal * (on ? .13 : .022));
+        c.drawRRect(tile.shift(const Offset(0, 1.1)), pen);
+        final frost = dark ? const Color(0xff133856) : const Color(0xfff5fcff);
+        final opacity = dark ? (on ? .79 : .39) : (on ? .82 : .55);
+        c.drawRRect(
+          tile,
+          pen..color = frost.withValues(alpha: reveal * opacity),
+        );
+        if (dark && !on) {
+          c.drawRRect(
+            tile.deflate(.38),
+            pen
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = .76
+              ..color = const Color(0xffbadbff).withValues(alpha: .16 * reveal),
+          );
+        }
+        if (on) {
+          c.drawRRect(
+            tile.deflate(.7),
+            pen
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.4
+              ..color = Color(dark ? 0xffbbe4ff : 0xffffffff)
+                  .withValues(alpha: reveal * .88),
+          );
+          final y = box.bottom - .2;
+          c.drawLine(
+            Offset(pitch.dx - w * .24, y),
+            Offset(pitch.dx + w * .24, y),
+            pen
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = 3.6
+              ..color = soften(tone),
+          );
+        }
+      }
+    } else if (on || current && !included) {
       final shape = compact
           ? Rect.fromCenter(center: pitch, width: side, height: side)
           : box.deflate(2.1);
@@ -285,81 +405,88 @@ class _DateInk {
         Paint()..color = on ? end : quiet,
       );
     }
-    final hasInk = !compact && !hidden && data != null;
-    final y = hasInk ? -math.min(8.8, box.height * .146) : 0.0;
+    final y = hasInk && (!wet || marked)
+        ? -math.min(8.8, box.height * .146)
+        : 0.0;
     final scale = math.min(1.23, grid.scale);
-    final line = hasInk ? 14.9 : 15.4;
+    final line = wet
+        ? 15.8
+        : hasInk
+        ? 14.9
+        : 15.4;
     label(
       c,
       '$ordinal',
       pitch + Offset(0, y),
       line * scale,
       soften(tone),
-      weight: on || current ? strong : semibold,
+      weight: on || current
+          ? strong
+          : wet
+          ? FontWeight.w500
+          : semibold,
       width: box.width - 6,
       zoom: grow,
     );
     if (hasInk && box.width > 29 && reveal > .37) {
       final paid = data.paid, earned = data.earned;
-      final shown = paid > 0 || earned > 0;
+      final shown = data.showExpense || earned > 0;
       if (shown) {
-        final code = paid > 0 ? _brief(paid) : '+${_brief(earned)}';
+        final code = data.showExpense ? _brief(paid) : '+${_brief(earned)}';
         label(
           c,
           code,
           pitch + Offset(0, math.min(10.5, box.height * .175)),
           10.55 * scale,
-          soften(on ? Colors.white : (paid > 0 ? muted : green)),
+          soften(
+            on && !wet ? Colors.white : (data.showExpense ? muted : green),
+          ),
           width: box.width - 6,
-          weight: on ? semibold : FontWeight.w500,
+          weight: on
+              ? semibold
+              : wet
+              ? FontWeight.w400
+              : FontWeight.w500,
           zoom: grow,
         );
       }
-      final pos = Offset(pitch.dx, box.bottom - 6.6);
+      final pos = Offset(
+        pitch.dx,
+        box.bottom -
+            (wet
+                ? on
+                      ? 6.1
+                      : 3.3
+                : 6.6),
+      );
       if (reveal > .61 &&
           (data.pendingDay ||
               data.posted && !shown ||
-              paid > 0 && earned > 0)) {
+              data.showExpense && earned > 0)) {
         double x = 0;
-        final dot = Paint();
-        if (data.posted && (!shown || paid > 0 && earned > 0)) {
-          x = data.pendingDay ? 3.1 : 0;
-          dot.color = on
-              ? Colors.white
-              : earned > 0
-              ? green
-              : blue;
-          c.drawCircle(pos - Offset(x, 0), 1.65, dot);
+        if (data.posted && (!shown || data.showExpense && earned > 0)) {
+          x = data.pendingDay ? 4.3 : 0;
+          final mark = earned > 0 ? _DateMark.dot : _DateMark.dash;
+          mark.draw(
+            c,
+            pos - Offset(x, 0),
+            on && !wet
+                ? Colors.white
+                : earned > 0
+                ? green
+                : blue,
+          );
         }
         if (data.pendingDay) {
-          dot
-            ..color = on ? Colors.white : coral
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.25;
-          final center = pos + Offset(x, 0);
-          if (data.terms.isEmpty) {
-            c.drawCircle(center, 2.05, dot);
-          } else {
-            // A small ticket outline is a reminder, not a posted charge.
-            c.drawRRect(
-              RRect.fromRectAndRadius(
-                Rect.fromCenter(center: center, width: 6.1, height: 4.2),
-                const Radius.circular(1),
-              ),
-              dot,
-            );
-            c.drawLine(
-              center - const Offset(2.8, .75),
-              center + const Offset(2.8, -.75),
-              dot..strokeWidth = .82,
-            );
-          }
+          final mark = data.terms.isEmpty ? _DateMark.ring : _DateMark.card;
+          mark.draw(c, pos + Offset(x, 0), on && !wet ? Colors.white : coral);
         }
       }
     }
   }
 
   String _brief(int n) {
+    if (n < 0) return '−${_brief(-n)}';
     // Native units are integers. Avoid rounding an actual small payment to 0.
     final value = n / math.pow(10, places(unitCode));
     if (value >= 100000000) return '${(value / 100000000).toStringAsFixed(1)}亿';

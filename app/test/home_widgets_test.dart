@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/main.dart';
 import 'package:ledger/book.dart';
@@ -52,6 +53,52 @@ void main() {
   );
 
   test(
+    'budget tile follows focus, skips excluded expenses and respects privacy',
+    () {
+      final book = LedgerBook.blank()
+        ..weekBudget = 10000
+        ..budget = 50000;
+      book.add(const Entry(0, '10:00', '午餐', 2500, Kind.food, account: ''));
+      book.add(
+        const Entry(
+          0,
+          '11:00',
+          '代垫',
+          9000,
+          Kind.food,
+          account: '',
+          excludeBudget: true,
+        ),
+      );
+      final index = SpendingIndex(book.all);
+      Json digest(String focus) => desktopDigest(book, index, {
+        'budget.focus': focus,
+        'language': 'en',
+      }, hidden: false);
+      Json budget(Json data) =>
+          data['budgets'][data['budgetDates']['2026-12-29']];
+      final weekly = digest('week');
+      expect(weekly['weekly'], true);
+      expect(weekly['english'], true);
+      expect(weekly['days']['2026-12-29']['paid'], '¥115.00');
+      expect(budget(weekly)['remaining'], '¥75.00');
+      expect(budget(weekly)['limit'], '¥100.00');
+      expect(budget(digest('month'))['limit'], '¥500.00');
+      expect(budget(weekly)['percent'], 25);
+      expect(budget(digest('month'))['remaining'], '¥475.00');
+      final locked = desktopDigest(book, index, {
+        'budget.focus': 'week',
+      }, hidden: true);
+      expect(locked['weekly'], isTrue);
+      expect(locked.containsKey('budgets'), isFalse);
+      expect(
+        desktopDigest(book, index, {}, hidden: true).containsKey('budgets'),
+        false,
+      );
+    },
+  );
+
+  test(
     'F52 F57 home screen amounts match the statement after a quote refresh',
     () {
       final book = LedgerBook.showcase()..base = 'USD';
@@ -74,6 +121,10 @@ void main() {
       book.budget = 1;
       book.touch();
       expect(snapshot()['months']['2026-12'].containsKey('percent'), isFalse);
+      final tiny = snapshot();
+      expect(tiny['budgets'][tiny['budgetDates']['2026-12-29']], {
+        'unavailable': true,
+      });
       final hidden = desktopDigest(book, index, {}, hidden: true);
       expect(hidden.containsKey('months'), isFalse);
       expect(hidden.containsKey('days'), isFalse);
@@ -81,7 +132,7 @@ void main() {
   );
 
   test(
-    'personal book desktop visibility is opt-in, global masking takes priority',
+    'personal book shows amounts unless disabled explicitly or masked globally',
     () {
       final personal = LedgerBook.blank();
       personal.add(const Entry(0, '13:52', '午餐', 3090, Kind.food, account: ''));
@@ -94,8 +145,9 @@ void main() {
         'theme': 'system',
         'masked': true,
       };
-      expect(digest({}), expected);
-      expect(digest({'widget.show.sample': true}), expected);
+      expect(digest({})['masked'], false);
+      expect(digest({'widget.show.sample': false})['masked'], false);
+      expect(digest({'widget.show.personal': false}), expected);
       expect(digest({'widget.show.personal': true}, hidden: true), expected);
       expect(
         digest({'widget.show.personal': true})['days']['2026-12-29']['paid'],
@@ -203,14 +255,127 @@ void main() {
     expect(changes.last.containsKey('days'), isFalse);
     await tap(find.byKey(const Key('pin-today')));
     expect(find.textContaining('长按桌面'), findsOneWidget);
+    await tap(find.byKey(const Key('pin-budget')));
+    await tap(find.byKey(const Key('pin-quick')));
     await tap(find.byKey(const Key('pin-month')));
-    expect(pins, ['today', 'month']);
+    expect(pins, ['today', 'budget', 'quick', 'month']);
     expect(find.text('请在桌面确认添加'), findsOneWidget);
+    // A launcher can acknowledge the API request yet never show its dialog.
+    await t.pump(const Duration(milliseconds: 2100));
+    await t.pumpAndSettle();
+    final manual = find.textContaining('长按桌面');
+    expect(manual, findsOneWidget);
+    expect(t.getTopLeft(manual).dy, greaterThanOrEqualTo(0));
+    expect(t.getBottomRight(manual).dy, lessThan(680));
+    expect(
+      t.getTopLeft(manual).dy,
+      greaterThan(t.getCenter(find.byKey(const Key('pin-month'))).dy),
+    );
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     monthCount = 1;
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await t.pumpAndSettle();
     expect(find.text('请在桌面确认添加'), findsNothing);
+    expect(manual, findsNothing);
+    expect(find.text('已添加 1'), findsWidgets);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('a confirmed pin updates in place without a resume', (t) async {
+    final platform =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var count = 0;
+    final previews = <String>[];
+    platform.setMockMethodCallHandler(device, (call) async {
+      switch (call.method) {
+        case 'widgetState':
+          return {'supported': true, 'budget': count};
+        case 'widgetPreview':
+          final name = (call.arguments as Map)['kind'] as String;
+          previews.add(name);
+          if (name == 'month') throw PlatformException(code: 'unsupported');
+          return null;
+        case 'pinWidget':
+          count++;
+          return true;
+        default:
+          return null;
+      }
+    });
+    addTearDown(() => platform.setMockMethodCallHandler(device, null));
+    await boot(t, size: const Size(320, 640), scale: 1.8);
+    final dynamic owner = t.state(find.byType(Overview));
+    owner.change(() => owner.reduced = true);
+    await t.pumpAndSettle();
+    for (final target in [
+      find.byIcon(Icons.tune_rounded),
+      find.text('桌面组件'),
+      find.byKey(const Key('pin-budget')),
+    ]) {
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+    expect(previews, containsAllInOrder(['today', 'month', 'budget', 'quick']));
+    expect(find.text('请在桌面确认添加'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 2100));
+    await t.pumpAndSettle();
+    expect(find.textContaining('长按桌面'), findsNothing);
+    expect(find.text('已添加 1'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'unsupported launchers show the manual route, not a dead pin button',
+    (t) async {
+      final platform =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final snapshots = <Json>[];
+      var appearance = '420/1/day';
+      platform.setMockMethodCallHandler(device, (call) async {
+        if (call.method == 'widgetState') {
+          return {'supported': false, 'appearance': appearance};
+        }
+        if (call.method == 'widgetPreview') {
+          final args = call.arguments as Map;
+          snapshots.add(jsonDecode(args['snapshot'] as String) as Json);
+          return base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          );
+        }
+        return null;
+      });
+      addTearDown(() => platform.setMockMethodCallHandler(device, null));
+      await boot(t);
+      await t.tap(find.byIcon(Icons.tune_rounded));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('桌面组件'));
+      await t.tap(find.text('桌面组件'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('pin-today')), findsNothing);
+      expect(find.text('长按桌面空白处 → 小组件 → Ledger'), findsOneWidget);
+      final dynamic owner = t.state(find.byType(Overview, skipOffstage: false));
+      expect(snapshots.last['masked'], isFalse);
+      expect(snapshots, hasLength(4));
+      Future<void> resume() async {
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pumpAndSettle();
+      }
+
+      await resume();
+      expect(snapshots, hasLength(4));
+      appearance = '420/1/night';
+      await resume();
+      expect(snapshots, hasLength(8));
+      owner.change(() => owner.hidden = true);
+      await t.pumpAndSettle();
+      expect(snapshots, hasLength(12));
+      expect(snapshots.last['masked'], isTrue);
+      expect(snapshots.last.containsKey('days'), isFalse);
+      expect(snapshots.last.containsKey('budgets'), isFalse);
+      expect(t.takeException(), isNull);
+    },
+  );
 }

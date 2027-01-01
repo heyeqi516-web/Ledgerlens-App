@@ -46,6 +46,7 @@ bool _samePurchase(Entry current, Entry part) {
       current.title != part.title ||
       current.note != part.note ||
       current.kind != part.kind ||
+      current.excludeBudget != part.excludeBudget ||
       current.categoryId != part.categoryId ||
       current.subtype != part.subtype) {
     return false;
@@ -159,7 +160,8 @@ extension Obligations on LedgerBook {
       .firstOrNull;
 
   bool canAdvance(Entry e) {
-    if (e.flow != Flow.expense ||
+    if (hasRefunds(e) ||
+        e.flow != Flow.expense ||
         records[e.id] != e ||
         e.account.isEmpty ||
         e.link.isNotEmpty ||
@@ -222,6 +224,7 @@ extension Obligations on LedgerBook {
     required String unit,
     int day = 0,
     String note = '',
+    String emblem = '',
     Account? peer,
     Entry? advance,
   }) {
@@ -258,6 +261,7 @@ extension Obligations on LedgerBook {
             peer.id != advance.account)) {
       throw const FormatException('这笔支出无法转换为垫付');
     }
+    validateEmblem(emblem);
     final claim = type.claim;
     final c = Account(
       newId('d'),
@@ -272,6 +276,7 @@ extension Obligations on LedgerBook {
       style: claim ? 1 : 2,
       icon: claim ? 5 : 0,
       note: note.trim(),
+      emblem: emblem,
       principal: raw,
       origin: stamp(dateAt(day)),
     );
@@ -297,6 +302,9 @@ extension Obligations on LedgerBook {
           link: '${advance == null ? 'lend' : 'advance'}:${c.id}',
           categoryId: advance?.categoryId ?? '',
           subtype: advance?.subtype ?? '',
+          // Transfers never consume a budget. Keep the expense's original
+          // choice for a possible reversal, including after a restart.
+          excludeBudget: advance?.excludeBudget ?? false,
           note: advance?.note ?? note,
         );
         if (advance != null) {
@@ -411,7 +419,12 @@ extension Obligations on LedgerBook {
     if (origin != null) {
       final other = records[origin.id];
       final expected = origin.raw - _allocated(origin.id);
-      if (other != null && other.raw == expected && _samePurchase(other, e)) {
+      // A refund anchors the personal remainder's amount and identifier.
+      // In that case restore this portion as its own expense.
+      if (other != null &&
+          other.raw == expected &&
+          !hasRefunds(other) &&
+          _samePurchase(other, e)) {
         merge = other;
         id = other.id;
       } else if (expected == 0 &&
@@ -461,6 +474,7 @@ extension Obligations on LedgerBook {
       billPrice: successor == null ? e.billPrice ?? merge?.billPrice : null,
       categoryId: e.categoryId,
       subtype: e.subtype,
+      excludeBudget: e.excludeBudget,
       note: e.note,
     );
     final remove = [e, ?merge, ?successor, ...cancelPlans];

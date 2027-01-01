@@ -9,6 +9,8 @@ class _Payments extends ChangeNotifier {
       full = false;
   List<PaymentReceipt> rows = [];
   String message = '';
+  final cards = <String, String>{};
+  PaymentReceipt selected(PaymentReceipt row) => row.forAccount(cards[row.id]);
   final choices = <String, Category>{};
   void update() => notifyListeners();
   static String nonce() {
@@ -67,6 +69,8 @@ extension _PaymentActions on _OverviewState {
             state.granted &&
             state.configured &&
             !diskIssue &&
+            !state.cards.containsKey(row.id) &&
+            !state.choices.containsKey(row.id) &&
             row.canPost(book)) {
           try {
             row.post(book);
@@ -82,7 +86,9 @@ extension _PaymentActions on _OverviewState {
         }
       }
       state.rows = pending;
-      state.choices.removeWhere((k, _) => !pending.any((p) => p.id == k));
+      final ids = pending.map((p) => p.id).toSet();
+      state.choices.removeWhere((k, _) => !ids.contains(k));
+      state.cards.removeWhere((k, _) => !ids.contains(k));
       if (added > 0) {
         ledgerRevision.value = book.revision;
         change(() {}, local: true);
@@ -189,9 +195,20 @@ extension _PaymentActions on _OverviewState {
   Future<void> reviewPayment(PaymentReceipt row, bool accept) async {
     if (payments.busy || !_paymentsAllowed || hidden || diskIssue) return;
     final original = book;
-    if (accept &&
+    final version = book.revision;
+    final selected = payments.selected(row);
+    final similar = selected.match(book);
+    if (accept && similar != null) {
+      final keep = await reviewMatch(selected.candidate(book), similar);
+      if (keep == null) return;
+      accept = keep;
+    } else if (accept &&
         row.possibleDuplicate(book) &&
-        !await archiveConfirm('可能已记过', '发现相近流水或同额周期账单。确认这是另一笔支出？', '仍然记入')) {
+        !await archiveConfirm('有同额周期账单', '确认这是另一笔支出？', '仍然记入')) {
+      return;
+    }
+    if (book.revision != version) {
+      if (mounted) notice('账本已更新，请重新核对');
       return;
     }
     if (!mounted ||
@@ -207,7 +224,7 @@ extension _PaymentActions on _OverviewState {
     payments.update();
     try {
       if (accept) {
-        row.post(book, selected: payments.choices[row.id]);
+        selected.post(book, selected: payments.choices[row.id]);
         ledgerRevision.value = book.revision;
         change(() {}, local: true);
       } else {
@@ -244,21 +261,17 @@ extension _PaymentActions on _OverviewState {
 
   Widget paymentBody(BuildContext ctx) {
     final p = payments;
+    final warning = ctx.dark
+        ? const Color(0xffffce85)
+        : const Color(0xff78420b);
     final on =
         book.options['payment.wx'] == true ||
         book.options['payment.ali'] == true;
     final active = on && p.granted && p.configured;
     final accounts = book.activeAccounts.where(PaymentReceipt.usable).toList();
     Future<void> choose(String source) async {
-      final value = await serviceSheet<String>(
-        (ctx) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _ServiceRow('未绑定', () => Navigator.pop(ctx, '')),
-            for (final a in accounts)
-              _ServiceRow(a.name, () => Navigator.pop(ctx, a.id)),
-          ],
-        ),
+      final value = await settlementCard(
+        book.options['payment.$source.account'] as String? ?? '',
       );
       if (mounted && value != null) {
         await _paymentSetting('payment.$source.account', value);
@@ -311,7 +324,7 @@ extension _PaymentActions on _OverviewState {
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(
-                      '支付通知记账',
+                      ctx.uiLabel('支付通知记账'),
                       style: type(21, weight: strong, color: ctx.text),
                     ),
                   ),
@@ -328,6 +341,43 @@ extension _PaymentActions on _OverviewState {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                 children: [
+                  Container(
+                    key: const Key('payment-beta'),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ctx.dark
+                          ? const Color(0xff382c1e)
+                          : const Color(0xfffff2dc),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          size: 19,
+                          color: warning,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            ctx.english
+                                ? 'Beta · Some payments may be missed. Check your bills.'
+                                : '测试中 · 可能漏记，请核对账单',
+                            style: type(
+                              14,
+                              height: 1.4,
+                              color: warning,
+                              weight: strong,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   if (!_paymentsAllowed) ...[
                     note('示例账本不接收支付通知。切换到个人账本后可开启。'),
                     _Section([
@@ -399,27 +449,47 @@ extension _PaymentActions on _OverviewState {
                                 ),
                               ),
                               note(
-                                '${row.label} · ${stamp(row.time)} ${row.clock} · ${book.nameOf(row.account(book))}',
+                                '${row.label} · ${stamp(row.time)} ${row.clock}',
                               ),
                               if (row.possibleDuplicate(book)) note('可能已记过'),
                               _ServiceRow(
+                                p.cards.containsKey(row.id)
+                                    ? '账户 · 仅本次'
+                                    : '付款账户',
+                                p.busy
+                                    ? null
+                                    : () async {
+                                        final id = await settlementCard(
+                                          p.selected(row).account(book),
+                                        );
+                                        if (!mounted ||
+                                            id == null ||
+                                            !p.rows.contains(row)) {
+                                          return;
+                                        }
+                                        if (id == row.account(book)) {
+                                          p.cards.remove(row.id);
+                                        } else {
+                                          p.cards[row.id] = id;
+                                        }
+                                        p.update();
+                                      },
+                                key: Key('once-${row.id}'),
+                                value: book.nameOf(
+                                  p.selected(row).account(book),
+                                ),
+                              ),
+                              _ServiceRow(
                                 '支出分类',
                                 () async {
-                                  final item = await serviceSheet<Category>(
-                                    (ctx) => Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        for (final c in _receiptCategories(
-                                          book,
-                                          false,
-                                        ))
-                                          _ServiceRow(
-                                            _receiptLabel(c),
-                                            () => Navigator.pop(ctx, c),
-                                          ),
-                                      ],
-                                    ),
+                                  final id = await pickPostingCategory(
+                                    (p.choices[row.id] ?? row.category(book))
+                                            ?.id ??
+                                        '',
                                   );
+                                  final item = id == null
+                                      ? null
+                                      : book.category(id);
                                   if (mounted && item != null) {
                                     p.choices[row.id] = item;
                                     p.update();

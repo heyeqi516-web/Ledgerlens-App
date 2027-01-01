@@ -1,3 +1,5 @@
+import 'hold_harness.dart';
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +35,7 @@ Future<LedgerBook> reopenEntryBook(WidgetTester t, LedgerBook book) async {
 }
 
 Future<void> _manage(WidgetTester t) async {
+  await selectQuickHold(t);
   await t.longPress(find.byIcon(Icons.add_rounded).first);
   await t.pumpAndSettle();
   expect(id('quick-manage'), findsOneWidget);
@@ -263,12 +266,10 @@ void main() {
       await tap(t, 4);
       await t.tapAt(t.getTopLeft(id('bank-2')) + const Offset(60, 35));
       await t.pumpAndSettle();
-      await t.timedDrag(
-        id('peel-支付宝'),
-        const Offset(-233, -43),
-        const Duration(milliseconds: 486),
-      );
+      expect(id('peel-支付宝'), findsNothing);
+      await Scrollable.ensureVisible(t.element(id('forecast')), alignment: .5);
       await t.pumpAndSettle();
+      expect(id('forecast').hitTestable(), findsOneWidget);
       await tap(t, const Key('forecast'));
       await t.ensureVisible(find.text('转入'));
       await t.pumpAndSettle();
@@ -315,12 +316,10 @@ void main() {
       final count = b.records.length;
       expect(b.usable.single, recipient);
       await tap(t, 4);
-      await t.timedDrag(
-        id('peel-支付宝'),
-        const Offset(-233, -43),
-        const Duration(milliseconds: 486),
-      );
+      expect(id('peel-支付宝'), findsNothing);
+      await Scrollable.ensureVisible(t.element(id('forecast')), alignment: .5);
       await t.pumpAndSettle();
+      expect(id('forecast').hitTestable(), findsOneWidget);
       await tap(t, const Key('forecast'));
       await t.ensureVisible(find.text('转入'));
       await t.pumpAndSettle();
@@ -476,6 +475,7 @@ void main() {
       await boot(t, classic: true);
       final b = _book(t), old = [..._book(t).templates];
       final close = id('receipt-close');
+      await selectQuickHold(t);
       await t.longPress(find.byIcon(Icons.add_rounded).first);
       await t.pumpAndSettle();
       expect(find.bySemanticsLabel('关闭'), findsOneWidget);
@@ -517,7 +517,7 @@ void main() {
       expect(cold.draft?['amount'], '20+0.35');
       expect(Library.export(cold), isNot(contains('20+0.35')));
       await tap(t, const Key('drawer-grip'));
-      await tap(t, '继续填写草稿');
+      await tap(t, const Key('draft-ticket'));
       expect(find.text('20 + 0.35'), findsOneWidget);
       await tap(t, const Key('key-完成'));
       final saved = b.records.values.singleWhere(

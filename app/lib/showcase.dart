@@ -3,7 +3,8 @@ part of 'book.dart';
 // Synthetic, editable household example. The dates and amounts are fixtures;
 // there is no second set of totals for the views. A transaction is posted by
 // the same ledger methods used by a personal book.
-LedgerBook buildShowcase() => _Showcase().build();
+LedgerBook buildShowcase({bool extended = false}) =>
+    _Showcase().build(extended: extended);
 
 typedef _TicketSlot = ({int date, String time, int raw, String account});
 
@@ -45,7 +46,7 @@ class _Showcase {
   };
   int day(int month, int date) => dayOffset(DateTime(2026, month, date));
 
-  LedgerBook build() {
+  LedgerBook build({required bool extended}) {
     b.budget = 1200000;
     b.options.addAll({
       'recent': ali,
@@ -147,8 +148,18 @@ class _Showcase {
     _december();
     _history();
     _payCardStatements();
+    if (extended) {
+      // Only the original journal links to scheduled bills and liabilities.
+      // Clock changes must not re-date these payments or create future ones.
+      if (today.isBefore(sampleDay)) {
+        for (final e in b.records.values.where((e) => e.day > 0).toList()) {
+          b.remove(e);
+        }
+      }
+      b._addSampleMonths(fresh: true);
+    }
     final changes = b.computeChanges();
-    // Opening balances precede the six-month journal. They are genuine
+    // Opening balances precede the linked journal. They are genuine
     // opening balances, so editing income or deleting a debit changes net assets.
     for (final e in _closing.entries) {
       b.card(e.key)!.opening = e.value - (changes[e.key] ?? 0);
@@ -160,6 +171,9 @@ class _Showcase {
     b.arrange(b.card('friend')!, from, start: day(15, 1), periods: 1);
     for (final e in b.records.values) {
       if (e.counts && e.categoryId.isNotEmpty) {
+        if (e.id.startsWith('sample-') && b.merchants.containsKey(e.title)) {
+          continue;
+        }
         b.merchants[e.title] = e.categoryId;
       }
     }
@@ -1198,5 +1212,216 @@ class _Showcase {
       account: account,
     ));
     return entries;
+  }
+}
+
+// Extra history is generated only while creating a sample, or on an explicit
+// request for a legacy demo. Opening a saved book never runs this generator.
+extension ShowcaseHistory on LedgerBook {
+  static const _marker = 'sample.history.v1';
+
+  Set<int> get _missingSampleMonths {
+    final months = <int>{};
+    for (var i = 0; i < 30; i++) {
+      final m = DateTime(2024, i + 1);
+      if (m.isAfter(today)) break;
+      months.add(m.year * 100 + m.month);
+    }
+    for (final day in postedDays) {
+      final d = dateAt(day);
+      months.remove(d.year * 100 + d.month);
+      if (months.isEmpty) break;
+    }
+    return months;
+  }
+
+  bool get canFillSampleHistory =>
+      demo &&
+      options[_marker] != true &&
+      options['autoFrom'] == '2026-07-01' &&
+      card(_Showcase.bank) != null &&
+      card(_Showcase.ali) != null &&
+      _missingSampleMonths.isNotEmpty;
+
+  // Run on a detached copy before committing via Library.replace. Skip whole
+  // occupied months: a deleted or edited receipt must never be recreated.
+  bool fillSampleHistory() => canFillSampleHistory && _addSampleMonths();
+
+  bool _addSampleMonths({bool fresh = false}) {
+    final missing = _missingSampleMonths;
+    final rows = <Entry>[];
+    for (final m in missing) {
+      final end = math.min(0, dayOffset(DateTime(m ~/ 100, m % 100 + 1, 0)));
+      for (
+        var day = dayOffset(DateTime(m ~/ 100, m % 100));
+        day <= end;
+        day++
+      ) {
+        _sampleDay(rows, day);
+      }
+    }
+    if (fresh) {
+      final monthStart = dayOffset(DateTime(today.year, today.month));
+      for (var day = dayOffset(sampleDay) + 1; day <= 0; day++) {
+        // A device clock far in the future must not overflow the journal.
+        if (day < -3650 && dateAt(day).day != 5) continue;
+        _sampleDay(rows, day, currentMonth: day >= monthStart);
+      }
+    }
+    if (rows.isEmpty) return false;
+    _checkBatch(rows);
+    for (final row in rows) {
+      _insert(row);
+    }
+    options[_marker] = true;
+    return true;
+  }
+
+  void _sampleDay(Entries rows, int day, {bool currentMonth = false}) {
+    final date = dateAt(day);
+    final y = date.year, m = date.month, d = date.day;
+    final key = y * 10000 + m * 100 + d;
+    final rng = math.Random(key);
+    int pick(int count) => rng.nextInt(count);
+    String choose(List<String> items) => items[pick(items.length)];
+    final weekend = date.weekday >= DateTime.saturday;
+    final travel = (m == 5 || m == 10) && d <= 3;
+    var slot = 0;
+    void post(
+      int hour,
+      String id,
+      String title,
+      int fen, {
+      bool income = false,
+    }) {
+      final c = category(id);
+      final code = 'sample-$key-${slot++}';
+      final time = '${two(hour)}:${two(pick(60))}';
+      // Custom categories in an edited demo always take precedence.
+      if (c == null || c.hidden || c.income != income) return;
+      // Historical imports have no wallet link. Only new purchases this
+      // month extend the active bank and wallet statements on a fresh demo.
+      final account = !currentMonth || income
+          ? ''
+          : switch (id) {
+              'home' || 'phone' || 'trip' => _Showcase.bank,
+              'train' || 'coffee' || 'market' => _Showcase.ali,
+              _ => _Showcase.wechat,
+            };
+      rows.add(
+        Entry(
+          day,
+          time,
+          title,
+          fen,
+          c.icon,
+          id: code,
+          categoryId: id,
+          flow: income ? Flow.income : Flow.expense,
+          account: account,
+        ),
+      );
+    }
+
+    if (d == 5) {
+      post(9, 'pay', '工资', switch (y) {
+        2024 => 1635000,
+        2025 => 1750000,
+        _ => 1860000,
+      }, income: true);
+    }
+    if (d == 8) {
+      post(
+        9,
+        'home',
+        '房租',
+        y < 2025
+            ? 380000
+            : y == 2025
+            ? 400000
+            : 420000,
+      );
+    }
+    if (d == 15) {
+      post(
+        17,
+        'home',
+        '水电燃气',
+        12300 + pick(6800) + (m >= 6 && m <= 9 ? 9200 : 0),
+      );
+    }
+    if (d == 21) post(10, 'phone', '中国移动', 8900);
+    if (d == 18 && m.isEven) {
+      post(14, 'freelance', '设计稿费', 68000 + pick(19) * 5000, income: true);
+    }
+    if (d == 25 && m == 12) {
+      post(15, 'bonus', '年终奖', 380000 + pick(20) * 10000, income: true);
+    }
+    if (d == 28) post(11, 'interest', '理财收益', 1600 + pick(1900), income: true);
+
+    if (travel) {
+      if (d == 1) post(7, 'trip', '高铁票', 16400 + pick(28) * 500);
+      if (d == 2) post(10, 'trip', '景区门票', 6000 + pick(10) * 1000);
+      post(12, 'food', '当地小吃', 2350 + pick(5100));
+      if (d == 3) post(18, 'trip', '返程车票', 15300 + pick(26) * 500);
+      if (d < 3) post(19, 'trip', '酒店住宿', 23900 + pick(26) * 1000);
+      return;
+    }
+
+    if (m == 1 && d == 1) post(10, 'gift', '新年礼物', 12800 + pick(28) * 1000);
+    if (m == 2 && d == 14) post(17, 'gift', '鲜花', 9800 + pick(7) * 1000);
+    if (m == 6 && d == 18 || m == 11 && d == 11) {
+      post(20, 'market', '京东', 36900 + pick(64) * 1000);
+    }
+    if (pick(4) != 0) post(weekend ? 9 : 7, 'food', '早餐', 550 + pick(21) * 50);
+    if (!weekend && pick(5) != 0) post(8, 'train', '地铁', 300 + pick(4) * 100);
+    if (!weekend || pick(3) != 0) {
+      post(
+        12,
+        'food',
+        choose(const ['午餐', '牛肉面', '美团', '饿了么', '轻食']),
+        1580 + pick(2700),
+      );
+    }
+    if (pick(3) == 0) {
+      post(
+        14,
+        'coffee',
+        choose(const ['瑞幸咖啡', 'Manner', '喜茶']),
+        990 + pick(15) * 100,
+      );
+    }
+    if (weekend && pick(2) == 0) {
+      post(
+        16,
+        'daily',
+        choose(const ['盒马', '永辉超市', '水果店']),
+        3260 + pick(17800),
+      );
+    }
+    if (pick(4) == 0) post(18, 'train', '滴滴出行', 1240 + pick(3200));
+    if (m == 12 && d == 31) {
+      post(19, 'food', '跨年聚餐', 12600 + pick(14) * 1000);
+    } else if (weekend && pick(3) == 0) {
+      post(19, 'food', choose(const ['火锅', '烤肉', '朋友聚餐']), 8100 + pick(12400));
+    } else {
+      post(
+        19,
+        'food',
+        choose(const ['晚餐', '晚餐', '沙县小吃', '小炒', '米粉']),
+        1690 + pick(3500),
+      );
+    }
+    if (pick(4) == 0) {
+      final (category, title, base) = const [
+        ('fitness', '羽毛球馆', 3600),
+        ('music', '电影票', 3400),
+        ('market', '淘宝', 5900),
+        ('daily', '便利店', 800),
+        ('learning', '书店', 3900),
+        ('doctor', '药店', 1700),
+      ][pick(6)];
+      post(20, category, title, base + pick(base));
+    }
   }
 }

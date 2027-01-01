@@ -102,6 +102,10 @@ class _TicketGeometry {
   final ReceiptRoll roll;
   final Animation<double> motion;
   final bool reduced;
+  // With reduced motion only changes of the front receipt need a repaint.
+  // updateInk still follows the ruler even while the fan stays at rest.
+  Listenable? get repaint => reduced ? null : motion;
+
   double get offset {
     if (reduced) return 0;
     final slot = roll.slotAt(motion.value);
@@ -110,7 +114,7 @@ class _TicketGeometry {
 }
 
 class _TicketPose extends FlowDelegate {
-  _TicketPose(this.paper) : super(repaint: paper.motion);
+  _TicketPose(this.paper) : super(repaint: paper.repaint);
   final _TicketGeometry paper;
 
   @override
@@ -144,7 +148,7 @@ class _TicketPose extends FlowDelegate {
 }
 
 class _InkWash extends CustomPainter {
-  _InkWash(this.paper, this.stock) : super(repaint: paper.motion);
+  _InkWash(this.paper, this.stock) : super(repaint: paper.repaint);
   final _TicketGeometry paper;
   final _StockPainter stock;
   @override

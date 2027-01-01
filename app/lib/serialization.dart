@@ -100,6 +100,14 @@ Json encodeEntry(
   },
   if (e.occurrence.isNotEmpty) 'occurrence': e.occurrence,
   if (e.link.isNotEmpty) 'link': e.link,
+  if (e.incomeLabels case final prior?)
+    'priorIncome': {
+      'title': prior.title,
+      'kind': prior.kind.name,
+      'category': prior.category,
+      'subtype': prior.subtype,
+      'excluded': prior.excluded,
+    },
 };
 Entry decodeEntry(
   Json j, {
@@ -121,7 +129,7 @@ Entry decodeEntry(
   if (unit == 'CNY' && raw != fen) throw const FormatException('金额与原币不一致');
   if (flow == Flow.adjustment
       ? raw > 0 && fen < 0 || raw < 0 && fen > 0
-      : fen < 0) {
+      : fen < 0 && !_str(j, 'link', or: '').startsWith('refund:')) {
     throw const FormatException('金额方向无效');
   }
   if (j.containsKey('quoted') &&
@@ -149,6 +157,10 @@ Entry decodeEntry(
           ].any(j.containsKey) ||
       planned && j.containsKey('occurrence')) {
     throw const FormatException('记录类型与字段不符');
+  }
+  final prior = j['priorIncome'];
+  if (j.containsKey('priorIncome') && prior is! Json) {
+    throw const FormatException('原收入信息无效');
   }
   final billPrice = j['billPrice'];
   if (j.containsKey('billPrice') && billPrice is! Json ||
@@ -205,6 +217,15 @@ Entry decodeEntry(
     auto: (j['auto'] ?? false) as bool,
     occurrence: _str(j, 'occurrence', or: ''),
     link: _str(j, 'link', or: ''),
+    incomeLabels: prior is Json
+        ? (
+            title: _str(prior, 'title', max: 140),
+            kind: Kind.values.byName(_str(prior, 'kind')),
+            category: _str(prior, 'category'),
+            subtype: _str(prior, 'subtype'),
+            excluded: prior['excluded'] as bool,
+          )
+        : null,
   );
   _validatePrecision(result);
   return result;
@@ -322,6 +343,13 @@ Json _bookHeader(LedgerBook b, {required bool deferRecords}) => {
   'statementDay': b.statementDay,
   'base': b.base,
   'caps': Map<String, int>.of(b.caps),
+  if (b._importRefs.isNotEmpty)
+    'importRefs': {
+      for (final r in b._importRefs.entries)
+        if (b.records.containsKey(r.value)) r.key: r.value,
+    },
+  if (b.merchantRules.isNotEmpty)
+    'merchantRules': Map<String, String>.of(b.merchantRules),
   'merchants': Map<String, String>.of(b.merchants),
   if (b.shops.isNotEmpty) 'merchantShortcuts': b.shops.encode(b),
   if (b.titleMarks.isNotEmpty)
@@ -342,6 +370,9 @@ Json _bookHeader(LedgerBook b, {required bool deferRecords}) => {
         'style': a.style,
         'icon': a.icon,
         if (a.emblem.isNotEmpty) 'emblem': a.emblem,
+        if (a.cardImage.isNotEmpty) 'cardImage': a.cardImage,
+        if (a.bank != null) 'bank': a.bank,
+        if (a.network != CardNetwork.none) 'network': a.network.name,
         'track': a.track,
         'included': a.included,
         'archived': a.archived,
@@ -363,6 +394,7 @@ Json _bookHeader(LedgerBook b, {required bool deferRecords}) => {
         'hidden': c.hidden,
         'color': c.color,
         'symbol': c.symbol,
+        if (c.emblem.isNotEmpty) 'emblem': c.emblem,
       },
   ],
   'entries': <Json>[],
@@ -376,6 +408,7 @@ Json _bookHeader(LedgerBook b, {required bool deferRecords}) => {
     for (final t in b.templates)
       {
         'active': t.active,
+        if (t.askAccount && t.entry.account.isEmpty) 'askAccount': true,
         'entry': encodeEntry(t.entry),
         // A user-selected merchant belongs to this template. Copy no
         // other local preferences, especially credentials or drafts.
@@ -443,6 +476,13 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
     }
     final emblem = _str(a, 'emblem', max: 160000, or: '');
     b.validateEmblem(emblem);
+    final cardImage = _str(a, 'cardImage', max: 512000, or: '');
+    b.validateCardImage(cardImage);
+    final scheme = _str(a, 'network', max: 32, or: 'none');
+    final network = CardNetwork.values
+        .where((v) => v.name == scheme)
+        .firstOrNull;
+    if (network == null) throw const FormatException('无效的卡组织');
     final opening = _number(a, 'opening', min: -maxUnits);
     b.accounts.add(
       Account(
@@ -456,6 +496,9 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
         style: _number(a, 'style', max: 64),
         icon: _number(a, 'icon', max: 64),
         emblem: emblem,
+        cardImage: cardImage,
+        bank: a.containsKey('bank') ? _str(a, 'bank', max: 48).trim() : null,
+        network: network,
         track: a['track'] as bool,
         included: a['included'] as bool,
         archived: a['archived'] as bool,
@@ -471,6 +514,8 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
   for (final c in _list(j, 'categories', limit: 1500)) {
     final id = _key(c);
     if (b.category(id) != null) throw const FormatException('重复的分类');
+    final emblem = _str(c, 'emblem', max: 160000, or: '');
+    if (emblem.isNotEmpty) b.validateCategoryArt(emblem);
     b.categories.add(
       Category(
         id,
@@ -481,6 +526,7 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
         hidden: c['hidden'] as bool,
         color: _number(c, 'color', min: -1, max: 64),
         symbol: _number(c, 'symbol', max: 128),
+        emblem: emblem,
       ),
     );
   }
@@ -513,6 +559,20 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
   }
   if (j.containsKey('merchantShortcuts')) {
     b.shops.restore(b, j['merchantShortcuts']);
+  }
+  if (j.containsKey('merchantRules')) {
+    for (final item in (j['merchantRules'] as Json).entries) {
+      final rule = item.value;
+      if (item.key.trim().isEmpty ||
+          item.key.length > 140 ||
+          rule is! String ||
+          (rule != MerchantMemory.off &&
+              rule != MerchantMemory.ambiguous &&
+              b.category(rule)?.income != false)) {
+        throw const FormatException('商家分类无效');
+      }
+      b.merchantRules[item.key] = rule;
+    }
   }
   for (final e in (j['merchants'] as Json).entries) {
     if (e.key.trim().isEmpty ||
@@ -574,6 +634,7 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
       } else {
         final posted = b._freezeQuote(e);
         b.records[e.id] = posted;
+        b._indexRefund(posted);
         if (typedRows == null) (b._days[e.day] ??= []).add(posted);
         if (e.occurrence.isNotEmpty) {
           b.linked[e.occurrence] = e.id;
@@ -618,6 +679,20 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
       _checkLink(e, b, fees);
     }
   }
+  if (j.containsKey('importRefs')) {
+    final pattern = RegExp(r'^[a-f0-9]{64}-[1-9][0-9]{0,4}$');
+    for (final r in (j['importRefs'] as Json).entries) {
+      if (!pattern.hasMatch(r.key) || !b.records.containsKey(r.value)) {
+        throw const FormatException('导入来源无效');
+      }
+      b.linkImport(r.key, r.value as String);
+    }
+  }
+  for (final key in b._refunds.keys) {
+    if (b.refunded(key) > b.records[key]!.raw) {
+      throw const FormatException('累计退款超过原单金额');
+    }
+  }
   final templateIds = <String>{};
   for (final item in _list(j, 'templates')) {
     final e = decodeEntry(item['entry'] as Json);
@@ -628,7 +703,13 @@ LedgerBook _decodeBook(Json j, {Entries? typedRows, Entries? typedPlans}) {
         e.occurrence.isNotEmpty) {
       throw const FormatException('模板无效');
     }
-    b.templates.add(QuickItem(e, active: item['active'] as bool));
+    final ask = item['askAccount'] ?? false;
+    if (ask is! bool || (ask && e.account.isNotEmpty)) {
+      throw const FormatException('随手记账户设置无效');
+    }
+    b.templates.add(
+      QuickItem(e, active: item['active'] as bool, askAccount: ask),
+    );
     if (item.containsKey('shop')) {
       b.options['quick.shop.${e.id}'] = _str(item, 'shop', max: 140);
     }
@@ -660,6 +741,27 @@ void _checkLink(
   final v = e.link.split(':');
   if (v.length < 2 || v.length > 3 || !_validId(v[1])) {
     throw const FormatException('关联编号无效');
+  }
+  if (e.isRefund) {
+    final source = pending?[v[1]] ?? b.records[v[1]];
+    if (source == null ||
+        !b.ordinaryPurchase(source) ||
+        v.length != 2 ||
+        e.raw >= 0 ||
+        e.unit != 'CNY' ||
+        e.flow != Flow.expense ||
+        e.occurrence.isNotEmpty ||
+        e.categoryId != source.categoryId ||
+        e.excludeBudget != source.excludeBudget ||
+        e.day < source.day ||
+        e.title != source.title ||
+        e.kind != source.kind ||
+        e.subtype != source.subtype ||
+        e.billPrice != null ||
+        b.card(e.account)?.type.receivableOrDebt == true) {
+      throw const FormatException('退款与原单不符');
+    }
+    return;
   }
   if (v.first == 'fee') {
     final paired = pending?[v[1]] ?? b.records[v[1]];

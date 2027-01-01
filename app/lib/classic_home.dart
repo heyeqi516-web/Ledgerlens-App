@@ -58,6 +58,8 @@ extension _ClassicOverview on _OverviewState {
     final reach = hero - top - pinned;
     drawerDistance = reach;
     final shelf = (h - reach).clamp(0, h);
+    // Follow the overview's visible limit without replacing the stored one.
+    final tagLimit = book.inBase(focusLimit) > 0 ? focusLimit : 0;
     final paperLight = _ReceiptLight(
       position,
       book,
@@ -227,6 +229,37 @@ extension _ClassicOverview on _OverviewState {
             ),
           ),
         ),
+        if (book.draft case final draft?)
+          AnimatedBuilder(
+            animation: Listenable.merge([scroll, currentDay]),
+            builder: (_, _) {
+              final y = scroll.hasClients ? scroll.offset : 0.0;
+              final progress = unit(y / (head + 24));
+              final t = reduce ? (progress >= .5 ? 1.0 : 0.0) : progress;
+              final away = currentDay.value != 0;
+              final gap = studio
+                  ? (away ? 58.0 : 0.0)
+                  : _referenceSurface
+                  ? 0.0
+                  : (away ? 56.0 : 8.0);
+              // Clear the two utility buttons before docking beside them.
+              final x = Curves.easeOutCubic.transform(t);
+              final rise = Curves.easeInCubic.transform(t);
+              final docked = t > .73;
+              return Positioned(
+                right: 17 + (14 + 110 + gap + 6 - 17) * x,
+                top: top + 12 + (head - 3) * (1 - rise),
+                width: 55 - 7 * t,
+                height: 74 - 26 * t,
+                child: _DraftTicket(
+                  this,
+                  draft,
+                  compact: docked,
+                  key: ObjectKey(draft),
+                ),
+              );
+            },
+          ),
         if (prefs['tag'] != false)
           Positioned(
             top:
@@ -257,11 +290,11 @@ extension _ClassicOverview on _OverviewState {
                   book: book,
                   hidden: hidden,
                   reduce: reduce,
-                  edit: editFocusBudget,
+                  edit: () => _classicBudget(weekly: weeklyFocus),
                   weekly: weeklyFocus,
-                  limit: focusLimit,
+                  limit: tagLimit,
                   spent: budgetIndex.sum(budgetSpan, 0),
-                  prices: focusLimit == 0
+                  prices: tagLimit == 0
                       ? stats
                             .forBook(book)
                             .coverage(const DaySpan(0, 0), flow: Flow.expense)
@@ -276,7 +309,9 @@ extension _ClassicOverview on _OverviewState {
 
   Widget _printedDay(int index) {
     final date = dateAt(index);
-    final label = index.abs() < 2
+    final label = context.english && index.abs() >= 2
+        ? MaterialLocalizations.of(context).formatShortMonthDay(date)
+        : index.abs() < 2
         ? dayName(index)
         : studio
         ? shortDate(date)
@@ -288,7 +323,7 @@ extension _ClassicOverview on _OverviewState {
         SizedBox(
           height: 39,
           child: fitText(
-            label,
+            context.uiLabel(label),
             type(
               index.abs() < 2
                   ? 34
@@ -305,7 +340,9 @@ extension _ClassicOverview on _OverviewState {
         SizedBox(
           height: 21,
           child: fitText(
-            studio && index.abs() >= 2
+            context.english
+                ? context.ticketDate(date)
+                : studio && index.abs() >= 2
                 ? '${date.year} 年  ·  ${week(date)}'
                 : '${week(date)}  ·  ${shortDate(date)}',
             type(15.3, height: 1.1, color: context.text.withValues(alpha: .79)),
@@ -362,6 +399,18 @@ extension _ClassicOverview on _OverviewState {
             ),
           ),
         ),
+        if (book.draft != null) const SizedBox(width: 54),
+        if (!studio && !_referenceSurface) ...[
+          if (book.draft == null)
+            todayShortcut()
+          else
+            ValueListenableBuilder<int>(
+              valueListenable: currentDay,
+              builder: (_, day, _) =>
+                  day == 0 ? const SizedBox.shrink() : todayShortcut(),
+            ),
+          const SizedBox(width: 8),
+        ],
         if (studio)
           ValueListenableBuilder(
             valueListenable: currentDay,

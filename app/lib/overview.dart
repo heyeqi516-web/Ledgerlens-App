@@ -8,6 +8,7 @@ class Overview extends StatefulWidget {
     this.brands,
     this.memoryBook,
     this.memoryPrefs,
+    this.transport,
     required this.classic,
     this.studio = false,
     required this.restart,
@@ -19,6 +20,7 @@ class Overview extends StatefulWidget {
   final BrandCache? brands;
   final LedgerBook? memoryBook;
   final Json? memoryPrefs;
+  final SendJson? transport;
   final ValueNotifier<WriteStage?>? writeStatus;
   final bool classic, studio;
   final VoidCallback restart;
@@ -36,21 +38,64 @@ class _OverviewState extends State<Overview>
   late LedgerBook book =
       widget.library?.book ??
       widget.memoryBook ??
-      (classic ? LedgerBook.showcase() : SampleBook());
-  void syncPlatform() {
+      (classic
+          ? LedgerBook.showcase(
+              extended:
+                  const bool.fromEnvironment('LEDGER_LARGE_DEMO') ||
+                  const bool.fromEnvironment('LEDGER_PROBE'),
+            )
+          : SampleBook());
+  final _widgetSync = _DesktopSync();
+  void syncPlatform({bool afterSave = false}) {
     if (!mounted || widget.library == null) return;
-    unawaited(syncWidgets());
+    unawaited(syncWidgets(afterSave: afterSave));
     unawaited(syncReminders());
   }
 
   final payments = _Payments();
+  int lockDelay = -1;
+  bool get appLockedOnExit => lockDelay >= 0;
+  Future<void> readLockDelay() async {
+    try {
+      final value = await device.invokeMethod<int>('lockDelay');
+      if (mounted && value != null && value != lockDelay) {
+        setState(() => lockDelay = value);
+      }
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
   OverlayEntry? message;
   double drawerDistance = 0;
-  Future<void> externalAction() async {
+  Future<void> externalAction({bool offerSetup = false}) async {
     if (!mounted || widget.library == null) return;
     final next = await device.invokeMethod<String>('consumeRoute');
-    if (!mounted || next == null ||
-        (!next.startsWith('bill:') && !const {'home', 'add', 'plans', 'report', 'ledger'}.contains(next))) {
+    if (!mounted) return;
+    if (next == null &&
+        offerSetup &&
+        ModalRoute.isCurrentOf(context) == true &&
+        tab == 0) {
+      await networkSetup(firstLaunch: true);
+      if (mounted &&
+          book.demo &&
+          tab == 0 &&
+          ModalRoute.isCurrentOf(context) == true) {
+        setState(() => _tourOffered = true);
+      }
+      return;
+    }
+    if (next == null || (!next.startsWith('bill:') && !const {
+      'ledger',
+      'home',
+      'add',
+      'plans',
+      'report',
+      'budget',
+      'receiptImage',
+    }.contains(next))) {
       return;
     }
     // Only discard read-only navigation. An unnamed form, confirmation or
@@ -83,6 +128,10 @@ class _OverviewState extends State<Overview>
       notice('请先完成当前操作');
       return;
     }
+    if (next == 'receiptImage') {
+      await scanReceipt(shared: true);
+      return;
+    }
     if (next == 'home') {
       if (tab != 0) navigate(0);
       settle(0);
@@ -106,6 +155,8 @@ class _OverviewState extends State<Overview>
       }
     } else if (next == 'plans') {
       await plansPage();
+    } else if (next == 'budget') {
+      await inspectBudget();
     } else if (next == 'report') {
       month = presentMonth;
       report(Flow.expense);
@@ -120,6 +171,7 @@ class _OverviewState extends State<Overview>
   late final online = OnlineServices(
     prefs,
     token: (scope) => accessKey<String>(scope, 'read'),
+    transport: widget.transport,
   );
   final updating = <Online>{};
   Timer? _midnight;
@@ -147,8 +199,56 @@ class _OverviewState extends State<Overview>
     if (mounted && request == writeNumber && (diskIssue || !ok)) {
       diskIssue = !ok;
     }
-    if (ok && request == writeNumber) syncPlatform();
+    if (ok && request == writeNumber) syncPlatform(afterSave: true);
     return ok;
+  }
+
+  // Drafts live beside the book, never in its journal. All removal paths
+  // check the snapshot so a stale dialog cannot discard a later entry.
+  Future<bool> discardDraft(Json draft, {bool swipe = false}) async {
+    final ledger = book;
+    if (!mounted || !identical(ledger.draft, draft)) return false;
+    final en = context.english;
+    if (!swipe &&
+        !await confirmAction(
+          en ? 'Discard draft?' : '丢弃草稿？',
+          '',
+          action: en ? 'Discard' : '丢弃',
+          danger: true,
+        )) {
+      return false;
+    }
+    if (!mounted ||
+        !identical(ledger, book) ||
+        !identical(ledger.draft, draft)) {
+      return false;
+    }
+    dismissMessage();
+    change(() => ledger.draft = null);
+    final saved = await persist();
+    if (!mounted || !identical(book, ledger)) return saved;
+    if (!saved && widget.library?.failedStage != WriteStage.backup) {
+      if (ledger.draft == null) {
+        change(() => ledger.draft = draft);
+        unawaited(persist());
+      }
+      return false;
+    }
+    if (swipe && ledger.draft == null) {
+      tell(
+        en ? 'Draft discarded' : '草稿已删除',
+        label: en ? 'Undo' : '撤销',
+        symbol: Icons.delete_outline_rounded,
+        action: () {
+          if (!mounted || !identical(book, ledger) || ledger.draft != null) {
+            return;
+          }
+          change(() => ledger.draft = draft);
+          unawaited(persist());
+        },
+      );
+    }
+    return true;
   }
 
   void mutate(VoidCallback fn) => change(() {
@@ -164,7 +264,14 @@ class _OverviewState extends State<Overview>
   final ledgerRevision = ValueNotifier<int>(-1);
   // Privacy changes do not alter a book's revision. Modal routes retain
   // their state and must redact already painted content on the first frame.
+  _PressToSpeakState? heldVoice;
+  bool get holdVoice => prefs['holdVoice'] != false;
+  final speechProgress = ValueNotifier<String?>(null);
+  final speechPackProgress = ValueNotifier<double>(0);
+  final _releaseSession = _ReleaseSession();
+  final updateProgress = ValueNotifier<double>(0);
   final privacyEpoch = ValueNotifier<int>(0);
+  final _chatRetention = _ChatRetention();
   late final _ledgerEvents = Listenable.merge([ledgerRevision, privacyEpoch]);
   Widget watchPrivacy(WidgetBuilder build) => ListenableBuilder(
     listenable: privacyEpoch,
@@ -246,6 +353,11 @@ class _OverviewState extends State<Overview>
   final calendar = _CalendarSelection();
   int calendarTarget = 0;
   final window = _ReportSelection();
+  // The guide may run directly on the first-launch demo. Keep its month
+  // separate from the live selection, even when the user skips on this tab.
+  _ReportSelection? _tourReport;
+  _ReportSelection get _visibleReport =>
+      book.demo ? _tourReport ?? window : window;
   SpendingIndex? _spending;
   SpendingIndex get stats {
     if (!identical(_spending?.source, book.all)) {
@@ -347,6 +459,17 @@ class _OverviewState extends State<Overview>
     }
   }
 
+  bool _choosingQuickAccount = false;
+  bool _tourOffered = false;
+  void _dismissTourOffer() {
+    if (!_tourOffered || !mounted) return;
+    setState(() {
+      _tourOffered = false;
+      _tourReport = null;
+    });
+  }
+
+  bool _tourOpen = false;
   bool scrubbing = false;
   int viewEpoch = 0;
   final activePointers = <int>{};
@@ -360,6 +483,23 @@ class _OverviewState extends State<Overview>
   double hero = 0;
   bool interrupted = false;
   bool get reduce => reduced || MediaQuery.disableAnimationsOf(context);
+  // The calendar and the glass controls share one power query per foreground
+  // session. Stay on a static material until Android returns the first value.
+  final powerSave = ValueNotifier<bool?>(Platform.isAndroid ? null : false);
+  int _powerRequest = 0;
+  Future<void> _refreshPower() async {
+    final ticket = ++_powerRequest;
+    bool enabled = false;
+    try {
+      enabled = await device.invokeMethod<bool>('powerSave') == true;
+    } on MissingPluginException {
+      // Desktop and widget tests have no Android lifecycle service.
+    } on PlatformException {
+      enabled = powerSave.value ?? false;
+    }
+    if (mounted && ticket == _powerRequest) powerSave.value = enabled;
+  }
+
   int get first => firstDay;
   int get last => lastDay;
   void change(
@@ -382,7 +522,10 @@ class _OverviewState extends State<Overview>
         privacyEpoch.value++;
       }
       if (old.$1 != hidden && widget.library != null) unawaited(syncWidgets());
-      prefs.addAll({'hidden': hidden, 'reduced': reduced, 'haptics': haptics});
+      // An untouched default is different from a deliberate preference.
+      if (old.$1 != hidden) prefs['hidden'] = hidden;
+      if (old.$2 != reduced) prefs['reduced'] = reduced;
+      if (old.$3 != haptics) prefs['haptics'] = haptics;
       if (widget.library != null) device.invokeMethod<void>('privacy', hidden);
     }
     if (revision != book.revision || changed) {
@@ -421,13 +564,23 @@ class _OverviewState extends State<Overview>
   @override
   void initState() {
     super.initState();
+    // Check before filling defaults. An upgrade, a widget launch or a book
+    // switch must never be mistaken for a fresh installation.
+    final offerSetup =
+        classic &&
+        widget.library != null &&
+        brandStore != null &&
+        book.demo &&
+        prefs.isEmpty;
     // A deliberately cleared repository stays empty. A default repository
     // does not grant network or automatic update permission.
     if (widget.library != null) {
+      unawaited(readLockDelay());
       prefs.putIfAbsent('releaseRepo', () => projectRepo);
     }
     brandStore?.includeShops(book);
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_refreshPower());
     if (const bool.fromEnvironment('LEDGER_FRAME_LOG')) meter.start();
     window.reset(
       book.statement(0).start,
@@ -441,10 +594,16 @@ class _OverviewState extends State<Overview>
     haptics = prefs['haptics'] != false;
     ledgerRevision.value = book.revision;
     if (classic) {
-      if (_referenceSurface) {
-        prefs.putIfAbsent('pool', () => true);
-      } else {
-        prefs['pool'] = false;
+      for (final key in const [
+        'allow.weather',
+        'weatherAuto',
+        'weatherData',
+        'skyEffects',
+        'skyPreview',
+        'attempt.weather',
+        'success.weather',
+      ]) {
+        prefs.remove(key);
       }
       _addCommonChildren(book);
     }
@@ -467,9 +626,17 @@ class _OverviewState extends State<Overview>
         checkClock();
         syncPlatform();
         unawaited(refreshPayments());
-        unawaited(externalAction());
+        unawaited(externalAction(offerSetup: offerSetup));
         unawaited(device.invokeMethod<void>('autoUpdate').catchError((Object _) {}));
         unawaited(brandStore?.start());
+        final lib = widget.library;
+        if (lib != null && lib.vault != null) {
+          unawaited(
+            lib.protectBackups().catchError((Object _) => false).then((ok) {
+              if (mounted && !ok) notice('部分旧备份未加密，原件已保留');
+            }),
+          );
+        }
       });
       unawaited(refreshOnline());
     }
@@ -484,8 +651,14 @@ class _OverviewState extends State<Overview>
     _midnight?.cancel();
     _settleRows?.cancel();
     payments.dispose();
+    powerSave.dispose();
     ledgerRevision.dispose();
+    speechProgress.dispose();
+    speechPackProgress.dispose();
+    _releaseSession.delay?.cancel();
+    updateProgress.dispose();
     privacyEpoch.dispose();
+    _chatRetention.dispose();
     detailDay.dispose();
     currentDay.dispose();
     for (final label in labels.values) {
@@ -500,14 +673,32 @@ class _OverviewState extends State<Overview>
   }
 
   @override
+  void didHaveMemoryPressure() {
+    // Only derived paint surfaces. The live paper grain and user artwork
+    // have separate owners and may still be referenced by mounted widgets.
+    _Fabric.clearMeadows();
+    _TagPaint.clear();
+    _PaperShadows.clear();
+    _CoupledPaper.clear();
+    _WalletShell.clear();
+    _StockPainter.clear();
+    _FanBack.clear();
+    _Stamp.clear();
+    _DayLight.clear();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshPower());
       unawaited(refreshPayments(force: payments.open));
       if (brandStore?.enabled == true) unawaited(brandStore!.start());
       checkClock();
       syncPlatform();
       unawaited(refreshOnline());
     } else {
+      _releaseSession.delay?.cancel();
+      heldVoice?.abort();
       // Public icon downloads can finish while the activity is backgrounded.
       // Consent, transport changes and disposal still cancel active requests.
       dismissMessage();
@@ -736,11 +927,22 @@ class _OverviewState extends State<Overview>
       interrupted = true;
     },
     child: PopScope(
-      canPop: tab == 0 && history.isEmpty,
+      canPop: !_tourOffered && tab == 0 && history.isEmpty,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) goBack();
+        if (!popped) {
+          if (_tourOffered) {
+            _dismissTourOffer();
+          } else {
+            goBack();
+          }
+        }
       },
-      child: PageStorage(bucket: _pageStorage, child: body(context)),
+      child: _ControlStyle(
+        glass: dockStyle == _Finish.glass && !_referenceSurface,
+        reduce: reduce,
+        power: powerSave,
+        child: PageStorage(bucket: _pageStorage, child: body(context)),
+      ),
     ),
   );
   Widget body(BuildContext context) {
@@ -1082,17 +1284,11 @@ class _OverviewState extends State<Overview>
                                                         ActionIcon(
                                                           Icons.close_rounded,
                                                           '丢弃草稿',
-                                                          () async {
-                                                            if (await confirmAction(
-                                                              '丢弃草稿？',
-                                                              '尚未保存为流水。',
-                                                              action: '丢弃',
-                                                              danger: true,
-                                                            )) {
-                                                              mutate(
-                                                                () =>
-                                                                    book.draft =
-                                                                        null,
+                                                          () {
+                                                            if (book.draft
+                                                                case final draft?) {
+                                                              discardDraft(
+                                                                draft,
                                                               );
                                                             }
                                                           },
@@ -1162,7 +1358,7 @@ class _OverviewState extends State<Overview>
                                                   const SizedBox(height: 18),
                                                   group(
                                                     '近期计划',
-                                                    '周期与计划',
+                                                    '周期账单',
                                                     plansPage,
                                                   ),
                                                   for (final e in due)
@@ -1290,32 +1486,44 @@ class _OverviewState extends State<Overview>
               right: 0,
               bottom: 0,
               child: RepaintBoundary(
-                child: _Dock(
-                  style: dockStyle,
-                  centered: classic && !_referenceSurface,
-                  labels: dockLabels,
-                  onSearch: searchPage,
-                  onHold: classic && !_referenceSurface ? handPage : favorite,
-                  index: tab,
-                  reduce: reduce,
-                  tick: tick,
-                  press: press,
-                  choose: (i) {
-                    if (i == 2) {
-                      edit(
-                        date: tab == 1
-                            ? calendar.day
-                            : tab == 0
-                            ? day
-                            : 0,
-                      );
-                    } else {
-                      navigate(i, fromDock: true);
-                    }
-                  },
+                child: ValueListenableBuilder<bool?>(
+                  valueListenable: powerSave,
+                  builder: (context, saving, _) => _Dock(
+                    style: dockStyle,
+                    centered: classic && !_referenceSurface,
+                    labels: dockLabels,
+                    onSearch: searchPage,
+                    voice: classic && !_referenceSurface && holdVoice
+                        ? this
+                        : null,
+                    onHold: classic && !_referenceSurface
+                        ? _classicHandPanel
+                        : favorite,
+                    index: tab,
+                    reduce: reduce || saving != false,
+                    tick: tick,
+                    press: press,
+                    choose: (i) {
+                      if (i == 2) {
+                        edit(
+                          date: tab == 1
+                              ? calendar.day
+                              : tab == 0
+                              ? day
+                              : 0,
+                        );
+                      } else {
+                        navigate(i, fromDock: true);
+                      }
+                    },
+                  ),
                 ),
               ),
             ),
+            if (_tourOffered && book.demo)
+              Positioned.fill(
+                child: _PracticeTour(owner: this, close: _dismissTourOffer),
+              ),
           ],
         ),
       ),
@@ -1365,7 +1573,7 @@ class _OverviewState extends State<Overview>
             fill: context.surface.withValues(alpha: .87),
             size: 20,
           ),
-        if (dockStyle != 0 && day == 0)
+        if (dockStyle != _Finish.plain && day == 0)
           ActionIcon(
             Icons.smart_toy_outlined,
             '问助手',
@@ -1385,10 +1593,10 @@ class _OverviewState extends State<Overview>
         ),
         const SizedBox(width: 5),
         ActionIcon(
-          dockStyle == 0 ? Icons.search_rounded : Icons.add_rounded,
-          dockStyle == 0 ? '搜索' : '记一笔',
-          dockStyle == 0 ? searchPage : () => edit(),
-          hold: dockStyle == 0 ? favorite : templatesPage,
+          dockStyle == _Finish.plain ? Icons.search_rounded : Icons.add_rounded,
+          dockStyle == _Finish.plain ? '搜索' : '记一笔',
+          dockStyle == _Finish.plain ? searchPage : () => edit(),
+          hold: dockStyle == _Finish.plain ? favorite : templatesPage,
           raised: true,
           fill: context.surface.withValues(alpha: .87),
         ),
@@ -1402,6 +1610,45 @@ class _OverviewState extends State<Overview>
           size: 21,
         ),
       ],
+    );
+  }
+
+  // The studio fixture has its own heading control. Keep the production
+  // shortcut off the scale itself, including while it animates away.
+  Widget todayShortcut() {
+    if (studio || _referenceSurface) return const SizedBox.shrink();
+    return ValueListenableBuilder<int>(
+      valueListenable: currentDay,
+      child: ActionIcon(
+        Icons.today_rounded,
+        context.english ? 'Back to today' : '回到今天',
+        () => settle(0, tactile: true, byTicket: true),
+        key: const Key('today-ticket'),
+        extent: 48,
+        fill: context.surface.withValues(alpha: .95),
+        fg: context.link,
+        raised: true,
+      ),
+      builder: (_, value, action) {
+        final onToday = value == 0;
+        return IgnorePointer(
+          ignoring: onToday,
+          child: AnimatedSwitcher(
+            duration: reduce
+                ? Duration.zero
+                : const Duration(milliseconds: 155),
+            switchInCurve: Curves.easeOutCubic,
+            transitionBuilder: (child, t) => FadeTransition(
+              opacity: t,
+              child: ScaleTransition(
+                scale: Tween(begin: .90, end: 1.0).animate(t),
+                child: child,
+              ),
+            ),
+            child: onToday ? const SizedBox.square(dimension: 48) : action,
+          ),
+        );
+      },
     );
   }
 
@@ -1436,12 +1683,18 @@ class _OverviewState extends State<Overview>
           final diff = ((d.localPosition.dx - width / 2) / gap).round();
           scrubbing = true;
           if (classic) {
-            tick();
-            if (diff == 0 && studio) {
-              pickDay();
-            } else if (diff != 0) {
-              _startDetents(true);
-              settle(day + diff, coast: true);
+            if (diff == 0) {
+              if (studio) {
+                tick();
+                pickDay();
+              }
+            } else {
+              final target = roll.nearest((day + diff).toDouble());
+              if (target == day && !position.isAnimating) return;
+              // A running spring ticks on each crossed day. A direct jump
+              // in reduced motion has no intermediate frames to tick.
+              if (!reduce) _startDetents(true);
+              settle(target, coast: !reduce, tactile: reduce);
             }
           } else if (diff == 0) {
             pickDay();
@@ -1596,7 +1849,7 @@ class _OverviewState extends State<Overview>
     final scaled = MediaQuery.textScalerOf(context).scale(13);
     final stack = tap != null && scaled > 17 && more.length > 8;
     final heading = fitText(
-      title,
+      context.uiLabel(title),
       type(19, weight: strong),
       alignment: Alignment.centerLeft,
     );
@@ -1604,15 +1857,19 @@ class _OverviewState extends State<Overview>
       onTap: tap,
       behavior: HitTestBehavior.opaque,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
             Flexible(
               child: stack
-                  ? Text(more, style: type(13, color: context.secondary))
+                  ? Text(
+                      context.uiLabel(more),
+                      style: type(13, color: context.secondary),
+                    )
                   : fitText(
-                      more,
+                      context.uiLabel(more),
                       type(13, color: context.secondary),
                       alignment: Alignment.centerRight,
                     ),
@@ -1630,7 +1887,7 @@ class _OverviewState extends State<Overview>
               children: [heading, link],
             )
           : SizedBox(
-              height: 44,
+              height: 48,
               child: Row(
                 children: [
                   Expanded(flex: 2, child: heading),

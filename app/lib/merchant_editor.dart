@@ -1,6 +1,6 @@
 part of 'main.dart';
 
-typedef _ShopEdit = ({String name, String? art, bool first});
+typedef _ShopEdit = ({String name, String? art, bool first, String? rule});
 
 class _MerchantEditor extends StatefulWidget {
   const _MerchantEditor(
@@ -22,7 +22,24 @@ class _MerchantEditor extends StatefulWidget {
 class _MerchantEditorState extends State<_MerchantEditor> {
   late final field = TextEditingController(text: widget.original);
   late final labels = _categoryNames(widget.owner.book, false);
-  String? art, error;
+  String? art, error, rule;
+  Future<void> chooseRule() async {
+    FocusScope.of(context).unfocus();
+    final selected = await widget.owner.pickPostingCategory(
+      rule ?? book.merchantRules[name] ?? '',
+      rules: true,
+    );
+    if (mounted && selected != null) setState(() => rule = selected);
+  }
+
+  String get ruleLabel {
+    final id = rule ?? book.merchantRules[name];
+    if (id == MerchantMemory.off) return '不建议';
+    if (id == MerchantMemory.ambiguous) return '按次选择';
+    if (id == null || id.isEmpty) return '自动';
+    return book.category(id)?.name ?? '自动';
+  }
+
   String get name => field.text.trim();
   LedgerBook get book => widget.owner.book;
   bool get adding => widget.original == null;
@@ -49,7 +66,7 @@ class _MerchantEditorState extends State<_MerchantEditor> {
       setState(() => error = problem);
       return;
     }
-    Navigator.pop(context, (name: text, art: art, first: first));
+    Navigator.pop(context, (name: text, art: art, first: first, rule: rule));
   }
 
   Future<void> search() async {
@@ -68,9 +85,9 @@ class _MerchantEditorState extends State<_MerchantEditor> {
 
   // Preview only local artwork during input. Schedule network work after Save.
   Widget preview(BuildContext ctx) {
-    final manual = art ?? book.titleMarks[name];
+    final manual = art ?? resolvedMark(book, name);
     if (manual != null && manual.isNotEmpty) {
-      return BrandTile(base64Decode(manual), 49);
+      return BrandTile.stored(manual, 49);
     }
     final b = widget.owner.brandStore?.shortcut(name) ?? brandForTitle(name);
     final bytes = b == null ? null : widget.owner.brandStore?.slot(b).value;
@@ -81,11 +98,7 @@ class _MerchantEditorState extends State<_MerchantEditor> {
           49,
           initial: b != null || !starterShopCategories.containsKey(name),
         ) ??
-        _ReceiptEmblem(
-          _shopLook(name, widget.category),
-          size: 49,
-          shadow: false,
-        );
+        _ReceiptEmblem(_shopLook(name, widget.category), size: 49);
   }
 
   @override
@@ -112,6 +125,9 @@ class _MerchantEditorState extends State<_MerchantEditor> {
             Expanded(
               child: TextField(
                 key: const Key('merchant-name'),
+                autocorrect: false,
+                enableIMEPersonalizedLearning: false,
+                hintLocales: context.writingLocales,
                 controller: field,
                 autofocus: adding,
                 maxLength: 48,
@@ -156,6 +172,12 @@ class _MerchantEditorState extends State<_MerchantEditor> {
             ),
           ),
         const SizedBox(height: 8),
+        _ServiceRow(
+          '默认分类',
+          chooseRule,
+          value: ruleLabel,
+          key: const Key('merchant-rule'),
+        ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           children: [
@@ -163,7 +185,7 @@ class _MerchantEditorState extends State<_MerchantEditor> {
               key: const Key('merchant-art'),
               onPressed: search,
               icon: const Icon(Icons.image_search_rounded, size: 19),
-              label: const Text('在线搜图'),
+              label: Text(context.uiLabel('选择图标')),
             ),
             if ((art ?? book.titleMarks[name] ?? '').isNotEmpty)
               TextButton(
@@ -187,6 +209,7 @@ class _MerchantEditorState extends State<_MerchantEditor> {
                   '移出常用',
                   () => Navigator.pop(context, (
                     name: '',
+                    rule: null as String?,
                     art: null as String?,
                     first: false,
                   )),

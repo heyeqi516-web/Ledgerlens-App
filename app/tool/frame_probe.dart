@@ -1,5 +1,7 @@
 // Standalone release entry point for repeatable gesture measurements.
 // Never imported by lib/main.dart. Exercises only the in-memory sample book.
+import 'dart:developer' show Timeline;
+import 'dart:math' as math;
 import 'dart:ui' show FramePhase, FrameTiming;
 
 import 'package:flutter/widgets.dart';
@@ -48,11 +50,11 @@ Future<void> measure() async {
   await pause(1750);
   final view = binding.platformDispatcher.views.first;
   final size = view.physicalSize / view.devicePixelRatio;
-  RenderBox byKey(String label) {
-    RenderBox? found;
+  Element element(String label) {
+    Element? found;
     void visit(Element item) {
       if (item.widget.key == Key(label)) {
-        found = item.findRenderObject() as RenderBox;
+        found = item;
       } else if (found == null) {
         item.visitChildren(visit);
       }
@@ -63,6 +65,9 @@ Future<void> measure() async {
     return found!;
   }
 
+  RenderBox byKey(String label) =>
+      element(label).findRenderObject() as RenderBox;
+
   Offset point(String key, [double at = .5]) {
     final b = byKey(key);
     return b.localToGlobal(Offset(b.size.width / 2, b.size.height * at));
@@ -70,12 +75,23 @@ Future<void> measure() async {
 
   final deck = point('deck').dy / size.height,
       scale = point('ruler').dy / size.height;
-  note('LedgerProbe view=$size deck=$deck ruler=$scale');
+  final hz = view.display.refreshRate;
+  final frameUs = (1000000 / (hz > 0 ? hz : 60)).round();
+  note(
+    'LedgerProbe hz=$hz view=${size.width}x${size.height} deck=$deck ruler=$scale',
+  );
   var pointer = 0;
+  final bursts = <(int, int)>[];
+  // Android FrameTiming and Timeline.now use the monotonic engine clock.
+  // Exclude the scripted dwell between gestures, never a slow active frame.
+  int startBurst() => Timeline.now - frameUs;
+  var tail = 340000;
+  void release(int start) => bursts.add((start, Timeline.now + tail));
   Future<void> drag(double y, double width, int steps) async {
     final start = Offset(size.width * (.5 - width / 2), size.height * y);
     final delta = Offset(size.width * width / steps, 0);
     final id = ++pointer;
+    final begin = startBurst();
     final time = Stopwatch()..start();
     binding.handlePointerEvent(
       PointerDownEvent(position: start, pointer: id, timeStamp: time.elapsed),
@@ -99,7 +115,8 @@ Future<void> measure() async {
         timeStamp: time.elapsed,
       ),
     );
-    await pause(410);
+    release(begin);
+    await pause(480);
   }
 
   await drag(deck, .36, 27);
@@ -107,8 +124,10 @@ Future<void> measure() async {
   await drag(scale, .52, 28);
   await drag(scale, -.52, 28);
   await pause(1250);
-  Future<void> tap(String key, [double at = .5]) async {
-    final pos = point(key, at);
+  Future<void> tap(String key, [double at = .5, double x = .5]) async {
+    final b = byKey(key);
+    final pos = b.localToGlobal(Offset(b.size.width * x, b.size.height * at));
+    final begin = startBurst();
     final id = ++pointer;
     binding.handlePointerEvent(PointerDownEvent(position: pos, pointer: id));
     await pause(43);
@@ -119,17 +138,66 @@ Future<void> measure() async {
         timeStamp: const Duration(milliseconds: 43),
       ),
     );
+    release(begin);
     await pause(590);
   }
 
-  for (final label in ['deck', 'ruler', 'drawer', 'wallet', 'tabs']) {
+  for (final label in [
+    'deck',
+    'ruler',
+    'drawer',
+    'wallet',
+    'tabs',
+    'calendar',
+    'cardSwipe',
+    'ring',
+  ]) {
+    tail = label == 'ring' ? 480000 : 340000;
     final ruler = label == 'ruler';
     if (label == 'wallet') {
       await tap('tab-4');
       await pause(1200);
     }
+    if (label == 'calendar') {
+      await tap('tab-1');
+      await pause(1200);
+    }
+    if (label == 'cardSwipe') {
+      await tap('tab-4');
+      await tap('bank-2', .1);
+      await pause(600);
+    }
+    if (label == 'ring') {
+      await tap('tab-3');
+      final scrollable = Scrollable.of(element('classic-summary'));
+      scrollable.position.jumpTo(
+        math.min(440.0, scrollable.position.maxScrollExtent),
+      );
+      await pause(250);
+      await Scrollable.ensureVisible(element('report-shape'), alignment: .33);
+      await pause(650);
+    }
     timings.clear();
+    bursts.clear();
     for (var i = 0; i < 6; i++) {
+      if (label == 'cardSwipe') {
+        final y = point('bank-${i.isEven ? 2 : 3}', .14).dy;
+        await drag(y / size.height, i.isEven ? -.38 : .38, 16);
+        final next = point('bank-${i.isEven ? 3 : 2}', .14).dy;
+        if ((next - y).abs() > 6) throw StateError('Wallet did not switch');
+        continue;
+      }
+      if (label == 'ring') {
+        final before = (element('report-shape').widget as app.ActionIcon).label;
+        await tap('report-shape');
+        final after = (element('report-shape').widget as app.ActionIcon).label;
+        if (before == after) throw StateError('Report toggle missed');
+        continue;
+      }
+      if (label == 'calendar') {
+        await tap('calendar-levels', .5, i.isEven ? 5 / 6 : .5);
+        continue;
+      }
       if (label == 'drawer') {
         await tap('drawer-grip');
         continue;
@@ -149,7 +217,12 @@ Future<void> measure() async {
       );
     }
     await pause(1350);
-    final frames = List<FrameTiming>.of(timings);
+    int burst(FrameTiming f) {
+      final t = f.timestampInMicroseconds(FramePhase.vsyncStart);
+      return bursts.indexWhere((b) => b.$1 <= t && t <= b.$2);
+    }
+
+    final frames = timings.where((f) => burst(f) >= 0).toList();
     if (frames.isEmpty) {
       note('LedgerProbe no timings');
       continue;
@@ -168,7 +241,16 @@ Future<void> measure() async {
     for (int i = 1; i < frames.length; i++) {
       final a = frames[i].timestampInMicroseconds(FramePhase.vsyncStart);
       final b = frames[i - 1].timestampInMicroseconds(FramePhase.vsyncStart);
-      if (a - b > 0 && a - b < 60000) gaps.add(a - b);
+      if (a > b && burst(frames[i]) == burst(frames[i - 1])) gaps.add(a - b);
+    }
+    gaps.sort();
+    final medianUs = gaps.isEmpty ? frameUs : gaps[gaps.length ~/ 2];
+    final peaks = List.filled(bursts.length, 0);
+    for (final f in frames) {
+      final n = burst(f);
+      if (f.totalSpan.inMicroseconds > peaks[n]) {
+        peaks[n] = f.totalSpan.inMicroseconds;
+      }
     }
     note(
       'LedgerProbe $label n=${frames.length} '
@@ -176,6 +258,11 @@ Future<void> measure() async {
       'raster=${stats((f) => f.rasterDuration.inMicroseconds)} '
       'span=${stats((f) => f.totalSpan.inMicroseconds)} '
       'rasterOver16=${frames.where((f) => f.rasterDuration.inMicroseconds > 16667).length} '
+      'medianVsyncUs=$medianUs '
+      'peaksMs=${peaks.map((t) => (t / 1000).toStringAsFixed(1)).join("/")} '
+      'overBudget=${frames.where((f) => f.buildDuration.inMicroseconds > frameUs || f.rasterDuration.inMicroseconds > frameUs).length} '
+      'spanOver33=${frames.where((f) => f.totalSpan.inMicroseconds > 33333).length} '
+      'gapMaxMs=${(gaps.fold(0, (a, b) => a > b ? a : b) / 1000).toStringAsFixed(2)} '
       'gapOver25=${gaps.where((d) => d > 25000).length}/${gaps.length}',
     );
   }

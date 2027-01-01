@@ -1,198 +1,399 @@
 part of 'main.dart';
 
-// Only choices the ledger can't infer (e.g. explicitly keeping Monday) need
-// a preference. Dismissing a suggestion never grants a service permission.
-enum _Setup {
-  budget('预算与周期', LucideIcons.target),
-  week('每周起始日', LucideIcons.calendar_range),
-  month('月报起始日', LucideIcons.calendar_days),
-  plans('周期账单', LucideIcons.repeat),
-  brands('品牌图标', LucideIcons.image),
-  network('联网', LucideIcons.globe),
-  rates('汇率', LucideIcons.arrow_right_left);
-
-  const _Setup(this.label, this.icon);
-  final String label;
-  final IconData icon;
-  String get confirmed => 'setup.confirmed.$name';
-  String get skip => 'setup.skip.$name';
-}
-
 extension _SetupChecklist on _OverviewState {
-  static const _until = 'setup.resume';
-
-  bool _configured(_Setup task) =>
-      prefs[task.confirmed] == true ||
-      switch (task) {
-        _Setup.budget => book.budget > 0 || book.weekBudget > 0,
-        _Setup.week => book.weekStart != 1,
-        _Setup.month => book.statementDay != 1,
-        _Setup.plans => book.plans.isNotEmpty,
-        _Setup.brands =>
-          prefs['brandAsked'] == true ||
-              prefs.containsKey('autoBrand') ||
-              brandStore?.enabled == true,
-        _Setup.network =>
-          brandStore?.enabled == true ||
-              Online.values.any((s) => prefs.containsKey(s.key)),
-        _Setup.rates =>
-          book.base != 'CNY' ||
-              book.rates.isNotEmpty ||
-              prefs.containsKey(Online.fiat.key) ||
-              prefs.containsKey(Online.coins.key),
-      };
-
-  Iterable<_Setup> get _available =>
-      _Setup.values.where((s) => s != _Setup.brands || brandStore != null);
-  Iterable<_Setup> get _pending =>
-      _available.where((s) => prefs[s.skip] != true && !_configured(s));
-
-  String _value(_Setup s) => switch (s) {
-    _Setup.budget =>
-      book.budget > 0 && book.weekBudget > 0
-          ? '周、月'
-          : book.weekBudget > 0
-          ? '每周'
-          : book.budget > 0
-          ? '每月'
-          : '未设置',
-    _Setup.week => '周${'一二三四五六日'[book.weekStart - 1]}',
-    _Setup.month => '${book.statementDay} 号',
-    _Setup.plans => '${book.plans.length} 个',
-    _Setup.brands =>
-      brandStore?.enabled != true
-          ? '关闭'
-          : brandStore!.wifiOnly
-          ? '仅 Wi-Fi'
-          : '已开启',
-    _Setup.network =>
-      Online.values.any(online.enabled) || brandStore?.enabled == true
-          ? '已开启'
-          : '关闭',
-    _Setup.rates => book.base,
-  };
-
-  String? get _pauseLabel {
-    final value = prefs[_until];
-    if (value == -1) return '不再提醒';
-    if (value is int && value > DateTime.now().millisecondsSinceEpoch) {
-      return '已暂缓';
-    }
-    return null;
-  }
-
-  String get setupStatus {
-    final n = _pending.length;
-    return n == 0 ? '已完成' : _pauseLabel ?? '剩 $n 项';
-  }
-
-  Future<void> _openSetup(_Setup task) async {
-    switch (task) {
-      case _Setup.budget:
-        final week = await choice<bool>('预算周期', const [
-          (true, '每周'),
-          (false, '每月'),
-        ], current: weeklyFocus);
-        if (week != null && mounted) {
-          await _classicBudget(weekly: week, focus: true);
-        }
-      case _Setup.week:
-      case _Setup.month:
-        await setStart(week: task == _Setup.week);
-      case _Setup.plans:
-        await plansPage();
-      case _Setup.brands:
-        if (brandStore?.enabled == true) {
-          await manageBrands();
-        } else {
-          await offerBrands(startWifiOnly: true);
-        }
-      case _Setup.network:
-        await onlinePage();
-      case _Setup.rates:
-        await ratesPage();
-    }
-  }
-
-  void _pauseSetup(int days) {
-    setPreference(
-      _until,
-      days <= 0
-          ? days
-          : DateTime.now().add(Duration(days: days)).millisecondsSinceEpoch,
+  Widget setupHint() {
+    if (_setupReminders.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          key: const Key('setup-list'),
+          onPressed: setupPage,
+          style: TextButton.styleFrom(
+            foregroundColor: context.text,
+            backgroundColor: context.link.withValues(
+              alpha: context.dark ? .13 : .075,
+            ),
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(17),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  context.uiLabel('待设置项'),
+                  style: type(15, weight: semibold),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const DecoratedBox(
+                key: Key('setup-dot'),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(0xffee394b),
+                ),
+                child: SizedBox.square(dimension: 8),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  Future<void> _setupOptions(_Setup first) async {
-    final answer = await choice<int>('设置提醒', [
-      (1, '跳过「${first.label}」'),
-      (7, '7 天后提醒'),
-      (-1, '不再提醒'),
-    ]);
-    if (!mounted || answer == null) return;
-    if (answer == 1) {
-      setPreference(first.skip, true);
-    } else {
-      _pauseSetup(answer);
+  Future<void> setupPage() async {
+    // An existing key can also have been saved with online replies disabled.
+    // Check only its presence, never fetch a secret or start a request.
+    if (!_configured(_Setup.api) && prefs.containsKey('provider')) {
+      final root = online.root;
+      final exists = await savedKey(root);
+      if (!mounted) return;
+      if (exists && root == online.root) {
+        setPreference(_Setup.api.confirmed, true);
+      }
     }
+    // A single page can complete several tasks, e.g. network and rates.
+    // Keep all of them available to revisit until the checklist is closed.
+    final session = _pending.toSet();
+    await preferenceScreen('待设置项', (ctx, refresh) {
+      final paused = _pauseLabel;
+      final pending = _pending.toSet();
+      final groups = <_SetupGroup, List<_Setup>>{};
+      final dismissed = <_Setup>[];
+      for (final task in _available) {
+        if (pending.contains(task) || session.contains(task)) {
+          (groups[task.group] ??= []).add(task);
+        } else if (prefs[task.skip] == true && !_configured(task)) {
+          dismissed.add(task);
+        }
+      }
+
+      void pause(int days) {
+        tick();
+        _pauseSetup(days);
+        refresh();
+      }
+
+      Widget item(_Setup task) {
+        final checked = !pending.contains(task);
+        final icon = checked ? Icons.check_rounded : task.icon;
+        final iconKey = checked ? Key('setup-checked-${task.name}') : null;
+        final control = task.control;
+        void complete() {
+          if (!mounted || !ctx.mounted) return;
+          session.add(task);
+          if (!_configured(task)) _setSetupSkipped([task], true);
+          refresh();
+        }
+
+        return Semantics(
+          key: Key('setup-${task.name}'),
+          hint: checked ? (ctx.english ? 'Reviewed' : '已查看') : null,
+          child: control != null
+              ? _lookRow(control, complete, icon: icon, iconKey: iconKey)
+              : _ServiceRow(
+                  task.label,
+                  () async {
+                    await _openSetup(task);
+                    complete();
+                  },
+                  icon: icon,
+                  iconKey: iconKey,
+                  value: _value(ctx, task),
+                ),
+        );
+      }
+
+      return [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: paused != null
+              ? _Button(
+                  '恢复提醒',
+                  () => pause(0),
+                  fill: true,
+                  icon: LucideIcons.bell,
+                  key: const Key('setup-resume'),
+                )
+              : pending.isEmpty
+              ? Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(LucideIcons.circle_check, color: ctx.link, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      ctx.uiLabel('清单已完成'),
+                      style: type(16, color: ctx.text, weight: semibold),
+                    ),
+                  ],
+                )
+              : LayoutBuilder(
+                  builder: (ctx, box) {
+                    final stacked =
+                        box.maxWidth <
+                        (ctx.english ? 420 : 312) *
+                            MediaQuery.textScalerOf(ctx).scale(15.5) /
+                            15.5;
+                    final buttons = [
+                      _Button(
+                        '7 天后提醒',
+                        () => pause(7),
+                        icon: Icons.schedule_rounded,
+                        fill: true,
+                        fg: ctx.link,
+                        key: const Key('setup-snooze'),
+                      ),
+                      _Button(
+                        '不再提醒',
+                        () => pause(-1),
+                        icon: Icons.notifications_off_outlined,
+                        fill: true,
+                        key: const Key('setup-dismiss'),
+                      ),
+                    ];
+                    return stacked
+                        ? Column(
+                            children: [
+                              buttons.first,
+                              const SizedBox(height: 8),
+                              buttons.last,
+                            ],
+                          )
+                        : Row(
+                            children: [
+                              Expanded(child: buttons.first),
+                              const SizedBox(width: 10),
+                              Expanded(child: buttons.last),
+                            ],
+                          );
+                  },
+                ),
+        ),
+        for (final section in groups.entries)
+          _SetupPanel(
+            key: ValueKey(section.key),
+            group: section.key,
+            tasks: section.value,
+            remaining: section.value.where(pending.contains).length,
+            initiallyOpen: groups.keys.first == section.key,
+            ignore: () {
+              tick();
+              final tasks = section.value.where(pending.contains).toList();
+              session.removeAll(tasks);
+              _setSetupSkipped(tasks, true);
+              refresh();
+            },
+            item: item,
+            tick: tick,
+            reduce: reduce,
+          ),
+        if (dismissed.isNotEmpty)
+          _SetupPanel(
+            key: const Key('setup-dismissed'),
+            tasks: dismissed,
+            initiallyOpen: false,
+            tick: tick,
+            reduce: reduce,
+            item: (task) => _ServiceRow(
+              task.label,
+              () {
+                tick();
+                session.add(task);
+                _setSetupSkipped([task], false);
+                refresh();
+              },
+              icon: task.icon,
+              key: Key('setup-restore-${task.name}'),
+              chevron: false,
+              trailing: Text(
+                ctx.uiLabel('恢复'),
+                style: type(14, color: ctx.link, weight: semibold),
+              ),
+            ),
+          ),
+      ];
+    });
+  }
+}
+
+// Keep expansion local so an interaction does not rebuild the other groups.
+class _SetupPanel extends StatefulWidget {
+  const _SetupPanel({
+    required this.tasks,
+    this.group,
+    this.remaining = 0,
+    this.ignore,
+    required this.item,
+    required this.initiallyOpen,
+    required this.tick,
+    required this.reduce,
+    super.key,
+  });
+  final List<_Setup> tasks;
+  final _SetupGroup? group;
+  final int remaining;
+  final VoidCallback? ignore;
+  final Widget Function(_Setup) item;
+  final VoidCallback tick;
+  final bool initiallyOpen, reduce;
+
+  @override
+  State<_SetupPanel> createState() => _SetupPanelState();
+}
+
+class _SetupPanelState extends State<_SetupPanel> {
+  late bool open = widget.initiallyOpen;
+  bool scrollAfterOpening = false;
+  void toggle() {
+    widget.tick();
+    setState(() {
+      open = !open;
+      scrollAfterOpening = open;
+    });
   }
 
-  Widget setupHint() {
-    if (_pauseLabel != null) return const SizedBox.shrink();
-    final tasks = _pending.toList();
-    if (tasks.isEmpty) return const SizedBox.shrink();
-    final first = tasks.first;
+  // A group at the bottom can expand entirely below the viewport. Reveal it
+  // only for a direct tap, never on first paint or a return from settings.
+  void reveal() {
+    if (!scrollAfterOpening) return;
+    scrollAfterOpening = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !open || ModalRoute.isCurrentOf(context) != true) return;
+      final scroll = Scrollable.of(context).position;
+      if (scroll.isScrollingNotifier.value) return;
+      final height = context.size?.height ?? 0;
+      Scrollable.ensureVisible(
+        context,
+        alignmentPolicy: height > scroll.viewportDimension
+            ? ScrollPositionAlignmentPolicy.explicit
+            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration: widget.reduce
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext ctx) {
+    final section = widget.group;
+    final reduce = widget.reduce;
+    final count = widget.remaining;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: context.link.withValues(alpha: context.dark ? .13 : .075),
-          borderRadius: BorderRadius.circular(17),
+          color: ctx.surface,
+          borderRadius: BorderRadius.circular(21),
         ),
-        child: Row(
+        child: Column(
           children: [
-            Expanded(
-              child: Semantics(
-                button: true,
-                child: GestureDetector(
-                  key: const Key('setup-next'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _openSetup(first),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
-                    child: Row(
-                      children: [
-                        Icon(first.icon, color: context.link, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: fitText(
-                            first == _Setup.brands ? '品牌图标未下载' : first.label,
-                            type(15, weight: semibold),
-                            alignment: Alignment.centerLeft,
+            Semantics(
+              expanded: open,
+              child: _ServiceRow(
+                section?.title ?? '恢复单项提醒',
+                toggle,
+                key: Key('setup-group-${section?.name ?? 'dismissed'}'),
+                icon: section?.icon ?? Icons.history_rounded,
+                chevron: false,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (section != null && count > 0) ...[
+                      TextButton(
+                        key: Key('setup-ignore-${section.name}'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: ctx.text,
+                          backgroundColor: ctx.text.withValues(
+                            alpha: ctx.dark ? .10 : .065,
+                          ),
+                          minimumSize: const Size(48, 30),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                          shape: const StadiumBorder(),
+                          maximumSize: Size(
+                            (MediaQuery.sizeOf(ctx).width / 2 - 96).clamp(
+                              48.0,
+                              96.0,
+                            ),
+                            double.infinity,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
                           ),
                         ),
-                      ],
+                        onPressed: widget.ignore,
+                        child: Semantics(
+                          label: ctx.uiLabel(section.title),
+                          child: fitText(
+                            ctx.uiLabel('忽略'),
+                            type(13.5, weight: semibold),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 9),
+                      Semantics(
+                        key: Key('setup-remaining-${section.name}'),
+                        label: ctx.english ? '$count remaining' : '剩余 $count 项',
+                        excludeSemantics: true,
+                        child: Text(
+                          '$count',
+                          style: type(
+                            15,
+                            color: ctx.secondary,
+                            weight: semibold,
+                          ),
+                        ),
+                      ),
+                    ] else if (section != null)
+                      SizedBox(
+                        height: 48,
+                        child: Icon(
+                          Icons.check_rounded,
+                          key: Key('setup-done-${section.name}'),
+                          color: ctx.positive,
+                          size: 20,
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: open ? .25 : 0,
+                      duration: Duration(milliseconds: reduce ? 0 : 220),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        color: ctx.secondary,
+                        size: 19,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
-            TextButton(
-              key: const Key('setup-list'),
-              onPressed: setupPage,
-              child: Text(
-                '清单 · ${tasks.length}',
-                style: type(14, color: context.link, weight: strong),
-              ),
-            ),
-            IconButton(
-              tooltip: '设置提醒',
-              key: const Key('setup-more'),
-              onPressed: () => _setupOptions(first),
-              icon: Icon(
-                Icons.more_horiz_rounded,
-                color: context.secondary,
-                size: 20,
+            _Fold(
+              open: open,
+              reduce: reduce,
+              onEnd: reveal,
+              child: Builder(
+                builder: (context) => Column(
+                  children: [
+                    for (final task in widget.tasks) ...[
+                      Divider(
+                        indent: 50,
+                        height: .5,
+                        thickness: .5,
+                        color: ctx.text.withValues(alpha: .09),
+                      ),
+                      widget.item(task),
+                    ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -200,90 +401,38 @@ extension _SetupChecklist on _OverviewState {
       ),
     );
   }
+}
 
-  Future<void> setupPage() => preferenceScreen('设置清单', (ctx, refresh) {
-    Widget item(_Setup task) {
-      final done = _configured(task);
-      final skipped = !done && prefs[task.skip] == true;
-      return Row(
-        children: [
-          Expanded(
-            child: _ServiceRow(
-              task.label,
-              () async {
-                await _openSetup(task);
-                if (mounted && ctx.mounted) refresh();
-              },
-              key: Key('setup-${task.name}'),
-              icon: done ? LucideIcons.circle_check : task.icon,
-              value: _value(task),
-            ),
-          ),
-          if (!done)
-            TextButton(
-              key: Key('setup-skip-${task.name}'),
-              onPressed: () {
-                setPreference(task.skip, !skipped);
-                refresh();
-              },
-              child: Text(
-                skipped ? '恢复' : '跳过',
-                style: type(14, color: skipped ? ctx.link : ctx.secondary),
-              ),
-            ),
-        ],
-      );
-    }
+class _PendingCount extends StatelessWidget {
+  const _PendingCount(this.count) : assert(count > 0);
+  final int count;
 
-    void pause(int days) {
-      _pauseSetup(days);
-      refresh();
-    }
-
-    final paused = _pauseLabel;
-    return [
-      _Section.preferences([
-        for (final s in [
-          _Setup.budget,
-          _Setup.week,
-          _Setup.month,
-          _Setup.plans,
-        ])
-          item(s),
-      ], title: '记账'),
-      _Section.preferences([
-        if (brandStore != null) item(_Setup.brands),
-        item(_Setup.network),
-        item(_Setup.rates),
-      ], title: '可选服务'),
-      if (_pending.isNotEmpty)
-        if (paused != null)
-          _Section.preferences([
-            _ServiceRow(
-              '恢复提醒',
-              () => pause(0),
-              value: paused,
-              icon: LucideIcons.bell,
-            ),
-          ])
-        else
-          Wrap(
-            alignment: WrapAlignment.spaceEvenly,
-            children: [
-              TextButton(
-                onPressed: () => pause(7),
-                child: Text('7 天后提醒', style: type(15, color: ctx.link)),
-              ),
-              TextButton(
-                onPressed: () => pause(-1),
-                child: Text('不再提醒', style: type(15, color: ctx.secondary)),
-              ),
-            ],
-          )
-      else
-        Center(
-          child: Text('清单已完成', style: type(15, color: ctx.secondary)),
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: context.english ? '$count remaining' : '剩余 $count 项',
+    excludeSemantics: true,
+    child: Container(
+      key: const Key('setup-count'),
+      constraints: BoxConstraints(
+        minWidth: math.max(
+          20,
+          MediaQuery.textScalerOf(context).scale(12.5) * 1.18 + 4,
         ),
-    ];
-  });
+        minHeight: 20,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: const ShapeDecoration(
+        color: Color(0xffd32d40),
+        shape: StadiumBorder(),
+      ),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          '$count',
+          style: type(12.5, color: Colors.white, weight: strong),
+        ),
+      ),
+    ),
+  );
 }

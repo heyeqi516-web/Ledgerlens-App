@@ -9,6 +9,7 @@ class _Dock extends StatefulWidget {
     required this.style,
     required this.labels,
     required this.onHold,
+    this.voice,
     required this.onSearch,
     this.press,
     this.preview = false,
@@ -17,9 +18,11 @@ class _Dock extends StatefulWidget {
     required this.tick,
     required this.choose,
   });
-  final int index, style;
+  final int index;
+  final _Finish style;
   final bool labels, preview, centered;
   final VoidCallback onHold, onSearch;
+  final _OverviewState? voice;
   final bool reduce;
   final VoidCallback tick;
   final VoidCallback? press;
@@ -56,10 +59,19 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
   late final glassBackdrop = BackdropKey();
   static const tabs = [0, 1, 3, 4];
   static const names = ['概览', '日历', '记一笔', '报告', '钱包'];
-  bool get split => !widget.centered && widget.style > 0;
+  bool get split => !widget.centered && widget.style != _Finish.plain;
   int slot(int i) => split ? tabs.indexOf(i) : i;
   int? hover;
-  double origin = 0, shift = 0;
+  int? destination;
+  int? _pressed;
+  double origin = 0, shift = 0, _dragLight = 0;
+
+  void _release(PointerEvent event) {
+    if (_pressed != event.pointer) return;
+    _pressed = null;
+    if (hover == null) touch.reverse();
+  }
+
   @override
   void dispose() {
     for (final p in pulses.values) {
@@ -73,8 +85,15 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(_Dock old) {
     super.didUpdateWidget(old);
+    if (widget.reduce && !old.reduce) {
+      for (final p in pulses.values) {
+        if (p.isAnimating) p.value = 1;
+      }
+    }
     if (widget.style != old.style || widget.centered != old.centered) {
       hover = null;
+      destination = null;
+      _pressed = null;
       cursor.value = slot(widget.index).toDouble();
       touch.value = 0;
     } else if (widget.index != old.index || widget.reduce != old.reduce) {
@@ -85,9 +104,19 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
 
   void settle(int i, [double speed = 0]) {
     hover = null;
-    touch.reverse();
     if (widget.reduce) {
+      destination = null;
+      touch.value = 0;
       cursor.value = slot(i).toDouble();
+      return;
+    }
+    // A drag commits the tab before the parent's next build. Don't start a
+    // second, zero-velocity spring when the same selection comes back down.
+    if (destination == i && cursor.isAnimating) return;
+    touch.reverse();
+    destination = i;
+    if (cursor.value == slot(i)) {
+      cursor.stop();
       return;
     }
     cursor.animateWith(
@@ -108,6 +137,7 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
   }
 
   void move(double x) {
+    destination = null;
     cursor.value = x.clamp(0.0, split ? 3.0 : 4.0);
     final value = nearest(cursor.value);
     if (value != hover) {
@@ -122,18 +152,18 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final dark = context.dark, fiber = widget.style >= 2;
-    final grass = context.classic && widget.style == 2;
+    final dark = context.dark, fiber = widget.style.textured;
+    final grass = context.classic && widget.style == _Finish.meadow;
     final fill = dark ? const Color(0xff302f34) : const Color(0xfffffdf9);
     final active = widget.centered
-        ? context.link
+        ? (dark ? const Color(0xffacd7ff) : const Color(0xff004fae))
         : fiber
         ? const Color(0xffffe595)
         : split
         ? (dark ? const Color(0xff99c7ff) : const Color(0xff125eb6))
         : (dark ? const Color(0xffff997f) : const Color(0xffc33e29));
     final inactive = widget.centered
-        ? (dark ? const Color(0xffbac8da) : const Color(0xff445368))
+        ? (dark ? const Color(0xfff1f5fa) : const Color(0xff223045))
         : fiber
         ? const Color(0xfff8f8ef)
         : dark
@@ -155,8 +185,15 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
               : 17.0
         : 20.0;
     final parent = widget.preview ? 'sample' : 'tab';
-    final backdrop = widget.style == 1 ? glassBackdrop : null;
+    final backdrop = widget.style == _Finish.glass ? glassBackdrop : null;
+    double direction() => widget.reduce
+        ? 0.0
+        : hover != null
+        ? _dragLight * ease(touch.value)
+        : (cursor.velocity / 22).clamp(-1.0, 1.0);
     final visuals = (
+      direction: direction,
+      labels: widget.labels,
       cursor: cursor,
       touch: touch,
       motion: motion,
@@ -200,8 +237,20 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
                           final step = box.maxWidth / slots.length;
                           Widget icon(int i) {
                             final position = slot(i);
+                            final voice = i == 2 && !widget.preview
+                                ? widget.voice
+                                : null;
+                            Widget bind(Widget child) => voice == null
+                                ? child
+                                : _PressToSpeak(
+                                    owner: voice,
+                                    onText: (text) =>
+                                        voice.quickVoice(transcript: text),
+                                    onAccessible: () => voice.quickVoice(),
+                                    child: child,
+                                  );
                             Widget label() => fitText(
-                              names[i],
+                              ctx.uiLabel(names[i]),
                               type(
                                 11.5,
                                 weight: strong,
@@ -212,111 +261,97 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
                               child: Semantics(
                                 label: widget.labels && i != 2
                                     ? null
-                                    : names[i],
+                                    : ctx.uiLabel(names[i]),
                                 button: true,
                                 selected: i == widget.index,
-                                child: GestureDetector(
-                                  key: Key('$parent-$i'),
-                                  behavior: HitTestBehavior.opaque,
-                                  onLongPress:
-                                      i == 2 &&
-                                          widget.centered &&
-                                          !widget.preview
-                                      ? () {
-                                          widget.press?.call();
-                                          widget.onHold();
-                                        }
-                                      : null,
-                                  onTap: () {
-                                    widget.press?.call();
-                                    if (i == widget.index) animateGlyph(i);
-                                    widget.choose(i);
-                                  },
-                                  child: i == 2
-                                      ? Center(
-                                          child: Container(
-                                            width: math.min(48, step - 3),
-                                            height: math.min(48, step - 3),
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              gradient: LinearGradient(
-                                                begin: Alignment.topLeft,
-                                                end: Alignment.bottomRight,
-                                                colors: widget.centered
-                                                    ? (dark
-                                                          ? const [
-                                                              Color(0xff519bfa),
-                                                              Color(0xff3476d1),
-                                                            ]
-                                                          : const [
-                                                              Color(0xff3586eb),
-                                                              Color(0xff195cb5),
-                                                            ])
-                                                    : dark
-                                                    ? const [
-                                                        Color(0xfffffefa),
-                                                        Color(0xffe6e1d8),
-                                                      ]
-                                                    : const [
-                                                        Color(0xff403f45),
-                                                        Color(0xff19191f),
-                                                      ],
-                                              ),
-                                              boxShadow: const [
-                                                BoxShadow(
-                                                  color: Color(0x29000000),
-                                                  offset: Offset(0, 3),
-                                                  blurRadius: 6,
-                                                ),
-                                              ],
+                                child: bind(
+                                  GestureDetector(
+                                    key: Key('$parent-$i'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onLongPress:
+                                        i == 2 &&
+                                            voice == null &&
+                                            widget.centered &&
+                                            !widget.preview
+                                        ? () {
+                                            widget.press?.call();
+                                            widget.onHold();
+                                          }
+                                        : null,
+                                    onTap: () {
+                                      widget.press?.call();
+                                      if (i == widget.index) animateGlyph(i);
+                                      widget.choose(i);
+                                    },
+                                    child: i == 2
+                                        ? Center(
+                                            child: _AddButton(
+                                              size: math.min(48, step - 3),
+                                              centered: widget.centered,
+                                              glass:
+                                                  widget.style ==
+                                                      _Finish.glass &&
+                                                  widget.centered,
+                                              reduced: widget.reduce,
+                                              fill: fill,
                                             ),
-                                            child: Icon(
-                                              Icons.add_rounded,
-                                              size: 29,
-                                              color: widget.centered
-                                                  ? Colors.white
-                                                  : fill,
+                                          )
+                                        : CustomPaint(
+                                            painter: _GlyphPaint(
+                                              i,
+                                              position,
+                                              widget.labels,
+                                              visuals,
+                                              pulses[i]!,
                                             ),
-                                          ),
-                                        )
-                                      : CustomPaint(
-                                          painter: _GlyphPaint(
-                                            i,
-                                            position,
-                                            widget.labels,
-                                            visuals,
-                                            pulses[i]!,
-                                          ),
-                                          child: Center(
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                const SizedBox.square(
-                                                  dimension: 25,
-                                                ),
-                                                if (widget.labels) ...[
-                                                  const SizedBox(height: 2),
-                                                  SizedBox(
-                                                    height: 13,
-                                                    child: grass
-                                                        ? label()
-                                                        : AnimatedBuilder(
-                                                            animation: cursor,
-                                                            builder: (_, _) =>
-                                                                label(),
-                                                          ),
+                                            child: Center(
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const SizedBox.square(
+                                                    dimension: 25,
                                                   ),
+                                                  if (widget.labels) ...[
+                                                    const SizedBox(height: 2),
+                                                    SizedBox(
+                                                      height: 13,
+                                                      child: grass
+                                                          ? label()
+                                                          : AnimatedBuilder(
+                                                              animation: cursor,
+                                                              builder: (_, _) =>
+                                                                  label(),
+                                                            ),
+                                                    ),
+                                                  ],
                                                 ],
-                                              ],
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                  ),
                                 ),
                               ),
                             );
                           }
 
-                          Widget light(double lift, double stretch) {
+                          Widget light(double lift, double speed) {
+                            final key = Key(
+                              widget.preview ? 'sample-lens' : 'dock-lens',
+                            );
+                            if (widget.style == _Finish.glass) {
+                              return SizedBox(
+                                width: step - 2,
+                                height: height - (widget.labels ? 11 : 16),
+                                child: _GlassSelection(
+                                  dockKey: key,
+                                  dark: dark,
+                                  fill: mix(fill, active, dark ? .18 : .135),
+                                  lift: lift,
+                                  direction: visuals.direction(),
+                                ),
+                              );
+                            }
+                            final stretch = speed.abs();
                             final lens = grass
                                 ? math.max(step, height) + 4 * lift
                                 : step - 2 + 6 * lift + step * .21 * stretch;
@@ -329,9 +364,7 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
                                         4 * lift -
                                         3 * stretch,
                               child: DecoratedBox(
-                                key: Key(
-                                  widget.preview ? 'sample-lens' : 'dock-lens',
-                                ),
+                                key: key,
                                 decoration: grass
                                     ? _sunlight(lift)
                                     : BoxDecoration(
@@ -407,76 +440,112 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
                                 child: child,
                               );
 
-                          return GestureDetector(
-                            key: Key(widget.preview ? 'demo-dock' : 'dock'),
-                            behavior: HitTestBehavior.opaque,
-                            dragStartBehavior: DragStartBehavior.down,
-                            onHorizontalDragStart: (d) {
-                              widget.press?.call();
-                              hover = widget.index;
-                              origin = d.localPosition.dx;
-                              shift = 0;
-                              if (!widget.reduce) touch.forward();
-                              move(origin / step - .5);
-                            },
-                            onHorizontalDragUpdate: (d) {
-                              shift = d.localPosition.dx - origin;
-                              move(d.localPosition.dx / step - .5);
-                            },
-                            onHorizontalDragEnd: (d) {
-                              if (hover == null) return;
-                              final v = d.velocity.pixelsPerSecond.dx / step;
-                              var i = nearest(
-                                cursor.value + v.clamp(-6, 6) * .047,
-                              );
-                              if (i == widget.index &&
-                                  (shift.abs() > step * .34 || v.abs() > 5)) {
-                                final at = tabs.indexOf(i);
-                                final sign = shift.abs() > step * .34
-                                    ? shift.sign
-                                    : v.sign;
-                                i = tabs[(at + sign.toInt()).clamp(0, 3)];
+                          return Listener(
+                            onPointerDown: (event) {
+                              if (widget.style != _Finish.glass ||
+                                  widget.reduce ||
+                                  _pressed != null) {
+                                return;
                               }
-                              settle(i, v);
-                              if (i != widget.index) widget.choose(i);
+                              final at = (event.localPosition.dx / step)
+                                  .floor();
+                              if (at != slot(widget.index)) return;
+                              _pressed = event.pointer;
+                              touch.forward();
                             },
-                            onHorizontalDragCancel: () {
-                              if (hover != null) settle(widget.index);
-                            },
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              alignment: Alignment.center,
-                              children: [
-                                Positioned.fill(
-                                  child: Center(
-                                    child: grass
-                                        ? AnimatedBuilder(
-                                            animation: touch,
-                                            builder: (_, _) => AnimatedBuilder(
-                                              animation: cursor,
-                                              builder: place,
-                                              child: light(visuals.lift, 0),
-                                            ),
-                                          )
-                                        : AnimatedBuilder(
-                                            animation: motion,
-                                            builder: (context, _) => place(
-                                              context,
-                                              light(
-                                                visuals.lift,
-                                                widget.reduce
-                                                    ? 0
-                                                    : unit(
-                                                        cursor.velocity.abs() /
-                                                            22,
-                                                      ),
+                            onPointerUp: _release,
+                            onPointerCancel: _release,
+                            child: GestureDetector(
+                              key: Key(widget.preview ? 'demo-dock' : 'dock'),
+                              behavior: HitTestBehavior.opaque,
+                              dragStartBehavior: DragStartBehavior.down,
+                              onHorizontalDragStart: (d) {
+                                widget.press?.call();
+                                hover = widget.index;
+                                origin = d.localPosition.dx;
+                                shift = 0;
+                                _dragLight = 0;
+                                if (!widget.reduce) touch.forward();
+                                move(origin / step - .5);
+                              },
+                              onHorizontalDragUpdate: (d) {
+                                shift = d.localPosition.dx - origin;
+                                if (widget.style == _Finish.glass &&
+                                    !widget.reduce) {
+                                  _dragLight =
+                                      .55 * _dragLight +
+                                      .45 *
+                                          (d.delta.dx / (step * .105)).clamp(
+                                            -1.0,
+                                            1.0,
+                                          );
+                                }
+                                move(d.localPosition.dx / step - .5);
+                              },
+                              onHorizontalDragEnd: (d) {
+                                if (hover == null) return;
+                                final v = d.velocity.pixelsPerSecond.dx / step;
+                                var i = nearest(
+                                  cursor.value + v.clamp(-6, 6) * .047,
+                                );
+                                // Only a short flick starting on the selected
+                                // tab may advance implicitly. A long scrub that
+                                // ends on the selected tab stays there.
+                                if (i == widget.index &&
+                                    (origin / step - .5 - slot(i)).abs() <=
+                                        .5 &&
+                                    (shift.abs() > step * .34 || v.abs() > 5)) {
+                                  final at = tabs.indexOf(i);
+                                  final sign = shift.abs() > step * .34
+                                      ? shift.sign
+                                      : v.sign;
+                                  i = tabs[(at + sign.toInt()).clamp(0, 3)];
+                                }
+                                settle(i, v);
+                                if (i != widget.index) widget.choose(i);
+                              },
+                              onHorizontalDragCancel: () {
+                                if (hover != null) settle(widget.index);
+                              },
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                alignment: Alignment.center,
+                                children: [
+                                  Positioned.fill(
+                                    child: Center(
+                                      child: grass
+                                          ? AnimatedBuilder(
+                                              animation: touch,
+                                              builder: (_, _) =>
+                                                  AnimatedBuilder(
+                                                    animation: cursor,
+                                                    builder: place,
+                                                    child: light(
+                                                      visuals.lift,
+                                                      0,
+                                                    ),
+                                                  ),
+                                            )
+                                          : AnimatedBuilder(
+                                              animation: motion,
+                                              builder: (context, _) => place(
+                                                context,
+                                                light(
+                                                  visuals.lift,
+                                                  widget.reduce
+                                                      ? 0
+                                                      : (cursor.velocity / 22)
+                                                            .clamp(-1.0, 1.0),
+                                                ),
                                               ),
                                             ),
-                                          ),
+                                    ),
                                   ),
-                                ),
-                                Row(children: [for (final i in slots) icon(i)]),
-                              ],
+                                  Row(
+                                    children: [for (final i in slots) icon(i)],
+                                  ),
+                                ],
+                              ),
                             ),
                           );
                         },
@@ -498,6 +567,7 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
                   child: _DockSurface(
                     widget.style,
                     backdrop: backdrop,
+                    visuals: widget.style == _Finish.glass ? visuals : null,
                     child: Semantics(
                       button: true,
                       label: '搜索',
@@ -552,6 +622,8 @@ class _DockState extends State<_Dock> with TickerProviderStateMixin {
 // Paint-time inputs shared by the lens and glyphs. A cursor tick does not
 // rebuild any gestures or semantics. Only non-grass text changes colour.
 typedef _DockVisuals = ({
+  double Function() direction,
+  bool labels,
   AnimationController cursor,
   AnimationController touch,
   Listenable motion,

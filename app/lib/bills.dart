@@ -9,11 +9,16 @@ class _BillPage extends StatelessWidget {
     this.tint,
     this.edit,
     this.add,
+    this.save,
+    this.saveKey,
+    this.error,
     this.gutter = 16,
   });
   final String title;
   final Color? tint;
-  final VoidCallback? edit, add;
+  final VoidCallback? edit, add, save;
+  final Key? saveKey;
+  final String? error;
   final List<Widget> body;
   final double gutter;
   @override
@@ -22,7 +27,7 @@ class _BillPage extends StatelessWidget {
     final top = tint ?? context.sheet;
     final gradient = tint != null && top.computeLuminance() < .62;
     final vivid = gradient && !dark;
-    final pinned = body.firstOrNull is _BillTicket;
+    final pinned = body.firstOrNull is _BillTicket || save != null;
     final middle = mix(top, const Color(0xff76829a), dark ? 0.62 : .47);
     final colors = gradient
         ? dark
@@ -58,7 +63,7 @@ class _BillPage extends StatelessWidget {
         const SizedBox(width: 14),
         Expanded(
           child: fitText(
-            title,
+            context.uiLabel(title),
             type(
               21,
               weight: FontWeight.w800,
@@ -67,7 +72,28 @@ class _BillPage extends StatelessWidget {
             alignment: Alignment.centerLeft,
           ),
         ),
-        if (edit != null) action('编辑', Icons.edit_outlined, edit!),
+        if (save != null || edit != null)
+          TextButton(
+            key: save != null
+                ? saveKey ?? const Key('bill-save')
+                : const Key('bill-edit'),
+            onPressed: save ?? edit,
+            style: TextButton.styleFrom(
+              foregroundColor: vivid ? Colors.white : context.accent,
+              backgroundColor: vivid
+                  ? Colors.white.withValues(alpha: .17)
+                  : context.surface,
+              minimumSize: const Size(68, 44),
+            ),
+            child: Text(
+              context.uiLabel(save != null ? '保存' : '编辑'),
+              style: type(
+                16,
+                weight: strong,
+                color: vivid ? Colors.white : context.accent,
+              ),
+            ),
+          ),
         if (add != null)
           action(title == '周期账单' ? '添加周期账单' : '添加', Icons.add_rounded, add!),
       ],
@@ -107,7 +133,7 @@ class _BillPage extends StatelessWidget {
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         padding: EdgeInsets.fromLTRB(
                           gutter,
-                          safe.top + (pinned ? 76 : 8),
+                          safe.top + (pinned ? (error == null ? 76 : 115) : 8),
                           gutter,
                           safe.bottom + 26,
                         ),
@@ -132,6 +158,29 @@ class _BillPage extends StatelessWidget {
                   ),
                 ),
               ),
+              if (save != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Container(
+                      height: safe.top + (error == null ? 76 : 114),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            colors.first,
+                            colors.first,
+                            colors.first.withValues(alpha: 0),
+                          ],
+                          stops: const [0, .8, 1],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               Positioned(
                 top: 0,
                 left: 0,
@@ -161,7 +210,27 @@ class _BillPage extends StatelessWidget {
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 628),
-                      child: header,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          header,
+                          if (error != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.sheet,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Text(
+                                error!,
+                                style: type(14, color: context.accent),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -418,10 +487,23 @@ class _BillTicket extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Amount(raw, size: 37, unit: code, hidden: hidden),
+                      Flexible(
+                        flex: 2,
+                        child: Amount(
+                          raw,
+                          size: 37,
+                          unit: code,
+                          hidden: hidden,
+                        ),
+                      ),
                       if (detail.isNotEmpty && !hidden) ...[
                         const SizedBox(height: 6),
-                        fitText(detail, type(16, color: context.secondary)),
+                        Flexible(
+                          child: fitText(
+                            detail,
+                            type(16, color: context.secondary),
+                          ),
+                        ),
                       ],
                     ],
                   ),
@@ -448,7 +530,7 @@ class _BillStrip extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: tap,
         child: Container(
-          height: 35,
+          height: tap == null ? 35 : 48,
           padding: const EdgeInsets.symmetric(horizontal: 13),
           decoration: BoxDecoration(
             color: context.surface.withValues(alpha: .85),
@@ -621,13 +703,16 @@ String _cycle(Repeat cycle, [int everyDays = 0]) =>
 }
 
 class _BillIcon extends StatelessWidget {
-  const _BillIcon(this.name, this.size, {this.framed = false});
+  const _BillIcon(this.name, this.size, {this.framed = false, this.book});
+  final LedgerBook? book;
   final String name;
   final double size;
   final bool framed;
   @override
   Widget build(BuildContext context) {
     final result = _fallback(context);
+    final ledger = book;
+    if (ledger != null) return _artwork(context, ledger, name, size, result);
     return autoMark(context, name, size, result) ?? result;
   }
 
@@ -636,62 +721,46 @@ class _BillIcon extends StatelessWidget {
     if (framed && look.$1 != const Color(0xff797982)) {
       return _ReceiptEmblem(look, size: size);
     }
-    return Container(
-      width: size,
-      height: size,
-      padding: EdgeInsets.all(size * .075),
-      decoration: BoxDecoration(
-        color: context.dark ? const Color(0xff323238) : Colors.white,
-        boxShadow: context.dark
-            ? null
-            : [
-                BoxShadow(
-                  color: const Color(0x12000000),
-                  blurRadius: size * .17,
-                  offset: Offset(0, size * .04),
-                ),
-              ],
-        borderRadius: BorderRadius.circular(size * .25),
-      ),
-      child: DecoratedBox(
+    return _MarkShadow(
+      size,
+      radius: .25,
+      child: Container(
+        width: size,
+        height: size,
+        padding: EdgeInsets.all(size * .075),
         decoration: BoxDecoration(
-          color: look.$1,
-          borderRadius: BorderRadius.circular(size * .19),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [mix(look.$1, Colors.white, .16), look.$1],
-          ),
+          color: context.dark ? const Color(0xff323238) : Colors.white,
+          borderRadius: BorderRadius.circular(size * .25),
         ),
-        child: Center(
-          child: look.$1 == const Color(0xff797982)
-              ? Text(
-                  '自',
-                  style: type(size * .40, weight: strong, color: Colors.white),
-                )
-              : Icon(look.$2, size: size * .50, color: Colors.white),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: look.$1,
+            borderRadius: BorderRadius.circular(size * .19),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [mix(look.$1, Colors.white, .16), look.$1],
+            ),
+          ),
+          child: Center(
+            child: look.$1 == const Color(0xff797982)
+                ? Text(
+                    '自',
+                    style: type(
+                      size * .40,
+                      weight: strong,
+                      color: Colors.white,
+                    ),
+                  )
+                : Icon(look.$2, size: size * .50, color: Colors.white),
+          ),
         ),
       ),
     );
   }
 }
 
-// Because all displayed amounts come from actual occurrences, yearly billing,
-// months with fewer than 31 days, skipped periods and finite plans all agree
-// with the report even when a user changes an existing plan.
 extension _BillRoutes on _OverviewState {
-  Iterable<Entry> _annualCharges(Entry p) {
-    if (p.paused || p.transfer || p.repeat == Repeat.once) {
-      return const <Entry>[];
-    }
-    final from = dayOffset(DateTime(today.year, today.month + 1));
-    final end = math.min(
-      lastDay,
-      dayOffset(DateTime(today.year + 1, today.month + 1)) - 1,
-    );
-    return book.occurrences(p, from, end);
-  }
-
   bool get _billingEnabled =>
       book.options['postDue'] == true ||
       (book.options['postDue'] == null &&
@@ -730,7 +799,6 @@ extension _BillRoutes on _OverviewState {
               transfers = <Entry>[],
               paused = <Entry>[],
               past = <Entry>[];
-          final paidPlans = <Entry>[];
           for (final p in book.plans.values.where(
             (e) => e.settlementId == null,
           )) {
@@ -745,20 +813,14 @@ extension _BillRoutes on _OverviewState {
             }
             if (p.intent == Flow.expense) {
               active.add(next);
-              paidPlans.add(p);
             } else if (p.transfer) {
               transfers.add(next);
             } else {
               incomes.add(next);
             }
           }
-          final annualItems = paidPlans.expand(_annualCharges);
-          final annual = book.costOf(annualItems, target: book.base);
-          final monthlyCost = book.costOf(
-            annualItems,
-            target: book.base,
-            divisor: 12,
-          );
+          final projection = _FixedCosts.forBook(book);
+          final unpriced = !hidden && projection.missingPrices;
           for (final list in [active, incomes, transfers, paused, past]) {
             list.sort((a, b) {
               final date = a.day.compareTo(b.day);
@@ -845,18 +907,27 @@ extension _BillRoutes on _OverviewState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('每月固定支出', style: type(14, color: ctx.secondary)),
-                      const SizedBox(height: 4),
-                      Amount(
-                        monthlyCost,
-                        unit: book.base,
-                        size: 33,
-                        hidden: hidden,
-                        align: Alignment.centerLeft,
+                      Text(
+                        '月均固定支出 · ${projection.items.length} 项',
+                        style: type(14, color: ctx.secondary),
                       ),
+                      const SizedBox(height: 4),
+                      if (unpriced)
+                        Text('待折合', style: type(28, weight: strong))
+                      else
+                        Amount(
+                          hidden ? 0 : projection.monthly,
+                          key: const Key('bill-monthly-average'),
+                          unit: book.base,
+                          size: 33,
+                          hidden: hidden,
+                          align: Alignment.centerLeft,
+                        ),
                       const SizedBox(height: 5),
                       fitText(
-                        '${active.length} 个在扣  ·  一年约 ${hidden ? '••••' : book.displayUnits(annual)}',
+                        unpriced
+                            ? '下月起 12 个月 · 部分账单缺少汇率'
+                            : '下月起 12 个月约 ${hidden ? '••••' : book.displayUnits(projection.annual)}',
                         type(13, color: ctx.secondary),
                       ),
                     ],
@@ -882,7 +953,7 @@ extension _BillRoutes on _OverviewState {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  '每一期到了日期，自动记成一笔支出或收入（从开始记账那天算起）',
+                                  '只记账，不发起扣款',
                                   style: type(
                                     12.6,
                                     height: 1.4,
@@ -917,7 +988,7 @@ extension _BillRoutes on _OverviewState {
                   ),
                 ),
               for (final (heading, list) in [
-                ('在扣', active),
+                ('待扣', active),
                 ('待收', incomes),
                 ('待转', transfers),
                 ('已暂停', paused),
@@ -1326,7 +1397,7 @@ extension _BillRoutes on _OverviewState {
                                   target: book.base,
                                 )
                               : book.costOf(
-                                  _annualCharges(p),
+                                  _FixedCosts.forBook(book).charges(p),
                                   divisor: 12,
                                   target: book.base,
                                 ),
@@ -1472,9 +1543,9 @@ class _BillChoice extends StatelessWidget {
 }
 
 class _BillOptions extends StatelessWidget {
-  const _BillOptions(this.title, this.children, {this.narrow = false});
+  const _BillOptions(this.title, this.child, {this.narrow = false});
   final String title;
-  final List<Widget> children;
+  final Widget child;
   final bool narrow;
   @override
   Widget build(BuildContext context) => Padding(
@@ -1489,7 +1560,7 @@ class _BillOptions extends StatelessWidget {
             style: type(13.5, color: context.secondary, weight: strong),
           ),
         ),
-        Wrap(spacing: 8, runSpacing: 8, children: children),
+        child,
       ],
     ),
   );
@@ -1521,6 +1592,9 @@ class _BillField extends StatelessWidget {
     );
     return TextFormField(
       key: ValueKey(revision),
+      autocorrect: false,
+      enableIMEPersonalizedLearning: false,
+      hintLocales: context.writingLocales,
       initialValue: value,
       maxLength: limit,
       onChanged: change,
@@ -1553,7 +1627,32 @@ class _BillField extends StatelessWidget {
   }
 }
 
+typedef _AmountModes = ({
+  int initial,
+  List<({String label, int amount, bool protected, bool canClear})> items,
+  ValueChanged<int> select,
+});
+
 extension _BillEditing on _OverviewState {
+  // Keep a selected preset in view even when it is far down the list. The
+  // original widgets own the callbacks, so folding never changes a draft.
+  Widget _choicePills(
+    String id,
+    List<_BillChoice> choices, {
+    double width = 83,
+  }) {
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return _ChoiceFold(
+      key: ValueKey('fold-$id'),
+      id: id,
+      selectedIndex: choices.indexWhere((item) => item.active),
+      itemCount: choices.length,
+      itemBuilder: (_, i) => choices[i],
+      minItemWidth: width * scale.clamp(1.0, 1.7),
+      reduce: reduce,
+    );
+  }
+
   Future<int?> _billAmount(
     String code,
     int amount, {
@@ -1562,8 +1661,13 @@ extension _BillEditing on _OverviewState {
     bool zero = false,
     bool signed = false,
     bool requireInput = false,
+    String? clearLabel,
+    _AmountModes? modes,
   }) async {
     final decimals = places(code);
+    // Keep uncommitted digits independent when the scope changes.
+    final buffers = <int, (String, bool, bool)>{};
+    var active = modes?.initial ?? 0;
     String value = amount == 0 || hidden
         ? ''
         : rawUnits(amount.abs(), decimals);
@@ -1573,7 +1677,31 @@ extension _BillEditing on _OverviewState {
       (context) => StatefulBuilder(
         builder: (ctx, redraw) {
           final shown = value.isEmpty ? '0' : value;
-          final masked = hidden && !writing && value.isNotEmpty;
+          final masked = !writing && (hidden || requireInput);
+          void switchMode(int index) {
+            if (modes == null || index == active) return;
+            tick();
+            redraw(() {
+              buffers[active] = (value, negative, writing);
+              active = index;
+              final choice = modes.items[index];
+              requireInput = choice.protected;
+              (value, negative, writing) =
+                  buffers[index] ??
+                  (
+                    choice.amount == 0 || hidden
+                        ? ''
+                        : rawUnits(choice.amount.abs(), decimals),
+                    !hidden && choice.amount < 0,
+                    false,
+                  );
+              modes.select(index);
+            });
+          }
+
+          final canClear =
+              clearLabel != null &&
+              (modes == null || modes.items[active].canClear);
           void strike(String key) {
             tick();
             redraw(() {
@@ -1604,7 +1732,56 @@ extension _BillEditing on _OverviewState {
                       child: _ReceiptGrip(),
                     ),
                   ),
-                  Text(label, style: type(14, color: ctx.secondary)),
+                  if (modes == null && !canClear)
+                    Text(label, style: type(14, color: ctx.secondary))
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: modes == null
+                              ? fitText(
+                                  label,
+                                  type(17, weight: strong),
+                                  alignment: Alignment.centerLeft,
+                                )
+                              : _Segments(
+                                  [
+                                    for (final choice in modes.items)
+                                      choice.label,
+                                  ],
+                                  active,
+                                  switchMode,
+                                  key: const Key('amount-mode'),
+                                  reduce: reduce,
+                                  height: 38,
+                                  touchHeight: 48,
+                                ),
+                        ),
+                        if (clearLabel != null &&
+                            (modes == null ||
+                                modes.items.any((item) => item.canClear))) ...[
+                          const SizedBox(width: 10),
+                          Visibility(
+                            visible: canClear,
+                            maintainState: true,
+                            maintainSize: true,
+                            maintainAnimation: true,
+                            child: TextButton(
+                              key: const Key('amount-disable'),
+                              onPressed: () {
+                                if (ModalRoute.isCurrentOf(ctx) == true) {
+                                  Navigator.pop(ctx, 0);
+                                }
+                              },
+                              child: fitText(
+                                clearLabel,
+                                type(14, weight: semibold, color: ctx.accent),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   SizedBox(
                     height: 98,
                     child: FittedBox(
@@ -2014,9 +2191,28 @@ extension _BillEditing on _OverviewState {
       accountId = suggested();
     }
 
+    String? draftMark;
+    String fullTitle() => alias.trim().isEmpty
+        ? title.trim()
+        : '${title.trim()} · ${alias.trim()}';
+    // A note belongs to a bill, not to its issuer. Carry an explicit
+    // mark across an alias edit without claiming another service or
+    // overwriting a mark that the target alias already owns.
+    String? markFor(String name) {
+      if (draftMark != null) return draftMark;
+      if (original == null ||
+          name == original.title ||
+          book.titleMarks.containsKey(name) ||
+          title.trim() != original.title.split(' · ').first.trim()) {
+        return null;
+      }
+      return book.titleMarks[original.title];
+    }
+
     int presetRevision = 0;
     Object snapshot() => (
       title,
+      draftMark,
       alias,
       amount,
       code,
@@ -2145,7 +2341,7 @@ extension _BillEditing on _OverviewState {
               final p = Entry(
                 when,
                 time,
-                alias.trim().isEmpty ? name : '$name · ${alias.trim()}',
+                fullTitle(),
                 value ?? 0,
                 cat.icon,
                 account: accountId,
@@ -2167,7 +2363,12 @@ extension _BillEditing on _OverviewState {
                 limit: cycle == Repeat.once ? 0 : limit,
               );
               final enable = book.options['postDue'] == null && _billingEnabled;
+              final previous = book.titleMarks[p.title];
+              final pendingMark = markFor(p.title);
               try {
+                if (pendingMark != null) {
+                  book.setTitleMark(p.title, pendingMark);
+                }
                 change(() {
                   final prior = book.titleMarks[p.title];
                   if (selectedMark != null) book.setTitleMark(p.title, selectedMark!);
@@ -2192,6 +2393,13 @@ extension _BillEditing on _OverviewState {
                 notice('${existing ? '已更新' : '已添加'} $name');
                 if (auto) checkClock();
               } on FormatException catch (e) {
+                if (pendingMark != null && !submitted) {
+                  if (previous == null) {
+                    book.titleMarks.remove(p.title);
+                  } else {
+                    book.titleMarks[p.title] = previous;
+                  }
+                }
                 redraw(() => error = e.message);
               }
             }
@@ -2216,7 +2424,10 @@ extension _BillEditing on _OverviewState {
               '学习',
               '其他',
             ];
-            final badge = source ?? (existing ? original.title : service);
+            final badge = title.trim().isEmpty
+                ? source ?? service
+                : title.trim();
+            final art = markFor(fullTitle()) ?? resolvedMark(book, fullTitle());
             final chosen = book.card(accountId);
             final syncRates =
                 prefs['ratesAuto'] == true && online.enabled(Online.fiat);
@@ -2238,11 +2449,22 @@ extension _BillEditing on _OverviewState {
 
             return _BillPage(
               [
-                Center(child: _BillIcon(badge, 76, framed: true)),
+                Center(
+                  child: draftMarkEditor(
+                    ctx,
+                    label: '更换账单图标',
+                    size: 76,
+                    image: art,
+                    fallback: _BillIcon(badge, 76, framed: true),
+                    key: const Key('bill-mark'),
+                    query: () => brandForTitle(badge)?.name ?? badge,
+                    onChanged: (image) => update(() => draftMark = image),
+                  ),
+                ),
                 const SizedBox(height: 14),
                 _BillField(
                   '账单名称',
-                  (v) => title = v,
+                  (v) => redraw(() => title = v),
                   value: title,
                   hero: true,
                   revision: presetRevision,
@@ -2252,7 +2474,8 @@ extension _BillEditing on _OverviewState {
                 const SizedBox(height: 3),
                 _BillField(
                   '账号 / 备注名（可不填）',
-                  (v) => alias = v,
+                  (v) => redraw(() => alias = v),
+                  key: const Key('bill-alias'),
                   value: alias,
                   sub: true,
                   limit: 40,
@@ -2311,94 +2534,108 @@ extension _BillEditing on _OverviewState {
                 const SizedBox(height: 22),
                 _BillBlock(
                   [
-                    if (offers.isNotEmpty && !income)
-                      _BillOptions('常见套餐', [
-                        for (final (i, option) in offers.indexed)
-                          _BillChoice(
-                            offerLabel(option),
-                            () => offer(i),
-                            key: Key('bill-package-$i'),
-                            accent: accent,
-                            active: (title, amount, code, cycle) == option,
-                          ),
-                      ]),
-                    if (source == null || existing)
-                      _BillOptions('类型', [
-                        _BillChoice(
-                          '周期支出',
-                          () => update(() => setType(false)),
-                          active: !income,
-                        ),
-                        _BillChoice(
-                          '周期收入',
-                          () => update(() => setType(true)),
-                          active: income,
-                        ),
-                      ]),
-                    _BillOptions('币种', [
-                      for (final unit in [
-                        'CNY',
-                        'USD',
-                        if (!['CNY', 'USD'].contains(code)) code,
-                      ])
-                        _BillChoice(
-                          '${symbolOf(unit).trim()} ${currencies[unit]}',
-                          () => update(() => currency(unit)),
-                          accent: accent,
-                          active: unit == code,
-                        ),
-                      _BillChoice('更多币种', () async {
-                        final value = await selectCurrency(current: code);
-                        if (value != null) update(() => currency(value));
-                      }),
-                    ]),
-                    _BillOptions('周期', [
-                      for (final item in [
-                        Repeat.monthly,
-                        Repeat.quarterly,
-                        Repeat.yearly,
-                        Repeat.weekly,
-                        Repeat.halfYearly,
-                        if (cycle == Repeat.once) Repeat.once,
-                      ])
-                        _BillChoice(
-                          _cycle(item),
-                          () => update(() => cycle = item),
-                          accent: accent,
-                          active: cycle == item,
-                        ),
-                      _BillChoice(
-                        hold.contains(cycle)
-                            ? _cycle(cycle, everyDays)
-                            : '按天重复',
-                        () async {
-                          FocusScope.of(ctx).unfocus();
-                          final initial = cycle == Repeat.every30Days
-                              ? 30
-                              : everyDays > 0
-                              ? everyDays
-                              : cycle == Repeat.daily
-                              ? 1
-                              : 30;
-                          final n = await _billInterval(initial, date);
-                          if (n != null) {
-                            update(() {
-                              cycle = n == 30
-                                  ? Repeat.every30Days
-                                  : Repeat.daily;
-                              everyDays = n == 1 || n == 30 ? 0 : n;
-                            });
-                          }
-                        },
-                        accent: accent,
-                        active: hold.contains(cycle),
-                        logo: Icon(
-                          Icons.repeat_rounded,
-                          size: 15,
-                          color: hold.contains(cycle) ? Colors.white : ctx.text,
-                        ),
+                    if (offers.isNotEmpty && !income && !(existing && hidden))
+                      _BillOptions(
+                        '常见套餐',
+                        _choicePills('bill-package', [
+                          for (final (i, option) in offers.indexed)
+                            _BillChoice(
+                              offerLabel(option),
+                              () => offer(i),
+                              key: Key('bill-package-$i'),
+                              accent: accent,
+                              active: (title, amount, code, cycle) == option,
+                            ),
+                        ], width: 196),
                       ),
-                    ]),
+                    if (source == null || existing)
+                      _BillOptions(
+                        '类型',
+                        _choicePills('bill-type', [
+                          _BillChoice(
+                            '周期支出',
+                            () => update(() => setType(false)),
+                            active: !income,
+                          ),
+                          _BillChoice(
+                            '周期收入',
+                            () => update(() => setType(true)),
+                            active: income,
+                          ),
+                        ], width: 91),
+                      ),
+                    _BillOptions(
+                      '币种',
+                      _choicePills('bill-currency', [
+                        for (final unit in [
+                          'CNY',
+                          'USD',
+                          if (!['CNY', 'USD'].contains(code)) code,
+                        ])
+                          _BillChoice(
+                            '${symbolOf(unit).trim()} ${currencies[unit]}',
+                            () => update(() => currency(unit)),
+                            accent: accent,
+                            active: unit == code,
+                          ),
+                        _BillChoice('更多币种', () async {
+                          final value = await selectCurrency(current: code);
+                          if (value != null) update(() => currency(value));
+                        }),
+                      ], width: 88),
+                    ),
+                    _BillOptions(
+                      '周期',
+                      _choicePills('bill-cycle', [
+                        for (final item in [
+                          Repeat.monthly,
+                          Repeat.quarterly,
+                          Repeat.yearly,
+                          Repeat.weekly,
+                          Repeat.halfYearly,
+                          if (cycle == Repeat.once) Repeat.once,
+                        ])
+                          _BillChoice(
+                            _cycle(item),
+                            () => update(() => cycle = item),
+                            accent: accent,
+                            active: cycle == item,
+                          ),
+                        _BillChoice(
+                          hold.contains(cycle)
+                              ? _cycle(cycle, everyDays)
+                              : '按天重复',
+                          () async {
+                            FocusScope.of(ctx).unfocus();
+                            final initial = cycle == Repeat.every30Days
+                                ? 30
+                                : everyDays > 0
+                                ? everyDays
+                                : cycle == Repeat.daily
+                                ? 1
+                                : 30;
+                            final n = await _billInterval(initial, date);
+                            if (n != null) {
+                              update(() {
+                                cycle = n == 30
+                                    ? Repeat.every30Days
+                                    : Repeat.daily;
+                                everyDays = n == 1 || n == 30 ? 0 : n;
+                              });
+                            }
+                          },
+                          accent: accent,
+                          active: hold.contains(cycle),
+                          logo: Icon(
+                            Icons.repeat_rounded,
+                            size: 15,
+                            color: hold.contains(cycle)
+                                ? Colors.white
+                                : ctx.text,
+                          ),
+                        ),
+                      ], width: 80),
+                    ),
                     const SizedBox(height: 18),
                     GestureDetector(
                       onTap: editDate,
@@ -2431,7 +2668,13 @@ extension _BillEditing on _OverviewState {
                       ),
                     ),
                     SizedBox(
-                      height: 70,
+                      height: math.max(
+                        70,
+                        17 +
+                            1.18 *
+                                (MediaQuery.textScalerOf(ctx).scale(11.5) +
+                                    MediaQuery.textScalerOf(ctx).scale(19)),
+                      ),
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: weekdays.length + 1,
@@ -2494,41 +2737,44 @@ extension _BillEditing on _OverviewState {
                         },
                       ),
                     ),
-                    _BillOptions(income ? '收款方式' : '支付方式', [
-                      for (final c in available)
-                        _BillChoice(
-                          !income && canBillInCny(code)
-                              ? '${c.name} · ${c.unit}'
-                              : c.name,
-                          () => update(() {
-                            picked = true;
-                            accountId = accountId == c.id ? '' : c.id;
-                          }),
-                          accent: accent,
-                          active: c.id == accountId,
-                          logo: _AccountEmblem(c, 23),
-                        ),
-                      if (chosen == null)
-                        _BillChoice(
-                          '未绑定',
-                          () => update(() => accountId = ''),
-                          active: true,
-                        ),
-                      if (!available.any((a) => a.unit == code))
-                        _BillChoice('添加账户', () async {
-                          final newAccount = await editAccount(
-                            initialCurrency: code,
-                          );
-                          if (newAccount != null &&
-                              accepts(newAccount) &&
-                              !newAccount.type.receivableOrDebt) {
-                            update(() {
+                    _BillOptions(
+                      income ? '收款方式' : '支付方式',
+                      _choicePills('bill-account', [
+                        for (final c in available)
+                          _BillChoice(
+                            !income && canBillInCny(code)
+                                ? '${c.name} · ${c.unit}'
+                                : c.name,
+                            () => update(() {
                               picked = true;
-                              accountId = newAccount.id;
-                            });
-                          }
-                        }),
-                    ]),
+                              accountId = accountId == c.id ? '' : c.id;
+                            }),
+                            accent: accent,
+                            active: c.id == accountId,
+                            logo: _AccountEmblem(c, 23),
+                          ),
+                        if (chosen == null)
+                          _BillChoice(
+                            '未绑定',
+                            () => update(() => accountId = ''),
+                            active: true,
+                          ),
+                        if (!available.any((a) => a.unit == code))
+                          _BillChoice('添加账户', () async {
+                            final newAccount = await editAccount(
+                              initialCurrency: code,
+                            );
+                            if (newAccount != null &&
+                                accepts(newAccount) &&
+                                !newAccount.type.receivableOrDebt) {
+                              update(() {
+                                picked = true;
+                                accountId = newAccount.id;
+                              });
+                            }
+                          }),
+                      ], width: 118),
+                    ),
                     if (!income && canBillInCny(code) && chosen?.unit == 'CNY')
                       _BillLine(
                         '人民币结算',
@@ -2555,44 +2801,51 @@ extension _BillEditing on _OverviewState {
                       tap: () async {
                         final mark = await getMark(query: title.trim());
                         if (ctx.mounted && mark != null && mark.isNotEmpty) {
-                          redraw(() => selectedMark = mark);
+                          update(() => selectedMark = mark);
                         }
                       },
                     ),
-                    _BillOptions('分类', [
-                      if (income)
-                        for (final cat in options)
+                    _BillOptions(
+                      '分类',
+                      _choicePills('bill-category', [
+                        if (income)
+                          for (final cat in options)
+                            _BillChoice(
+                              _receiptLabel(cat),
+                              () => update(() => categoryKey = cat.id),
+                              active: categoryKey == cat.id,
+                            )
+                        else
+                          for (final type in {...types, group})
+                            _BillChoice(
+                              type,
+                              () => update(() {
+                                group = type;
+                                categoryKey = _billCategory(service, type);
+                              }),
+                              accent: accent,
+                              active: type == group,
+                            ),
+                      ], width: 88),
+                    ),
+                    _BillOptions(
+                      '提醒',
+                      _choicePills('bill-alert', [
+                        for (final n in {-1, 0, 1, 3, 7, lead})
                           _BillChoice(
-                            _receiptLabel(cat),
-                            () => update(() => categoryKey = cat.id),
-                            active: categoryKey == cat.id,
-                          )
-                      else
-                        for (final type in {...types, group})
-                          _BillChoice(
-                            type,
-                            () => update(() {
-                              group = type;
-                              categoryKey = _billCategory(service, type);
-                            }),
+                            n < 0
+                                ? '不提醒'
+                                : n == 0
+                                ? '当天'
+                                : '提前 $n 天',
+                            () => update(() => lead = n),
                             accent: accent,
-                            active: type == group,
+                            active: lead == n,
                           ),
-                    ]),
-                    _BillOptions('提醒', [
-                      for (final n in {-1, 0, 1, 3, 7, lead})
-                        _BillChoice(
-                          n < 0
-                              ? '不提醒'
-                              : n == 0
-                              ? '当天'
-                              : '提前 $n 天',
-                          () => update(() => lead = n),
-                          accent: accent,
-                          active: lead == n,
-                        ),
-                    ]),
-                    _BillOptions('备注', [
+                      ], width: 92),
+                    ),
+                    _BillOptions(
+                      '备注',
                       _BillField(
                         '比如：学生优惠到 6 月',
                         (v) => note = v,
@@ -2600,7 +2853,7 @@ extension _BillEditing on _OverviewState {
                         revision: presetRevision,
                         limit: 500,
                       ),
-                    ]),
+                    ),
                     const SizedBox(height: 7),
                     _BillLine(
                       '更多设置',
@@ -2654,28 +2907,9 @@ extension _BillEditing on _OverviewState {
                   rules: false,
                   radius: 30,
                 ),
-                const SizedBox(height: 19),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      error!,
-                      style: type(14, color: ctx.accent),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: _BillChoice(
-                    '保存账单',
-                    save,
-                    active: true,
-                    big: true,
-                    accent: accent,
-                    key: const Key('bill-save'),
-                  ),
-                ),
               ],
+              save: save,
+              error: error,
               title: existing ? '编辑周期账单' : income ? '新增周期收入' : '新增周期账单',
               tint: color,
               gutter: 12,
@@ -2711,242 +2945,211 @@ extension _BillEditing on _OverviewState {
 }
 
 extension _WalletForecast on _OverviewState {
-  Widget _projectionCard(
-    Account card, {
-    int? until,
-    bool large = false,
-    Forecast? walletPreview,
-    Forecast? projected,
-    bool masked = false,
-  }) {
-    final end = until ?? dayOffset(DateTime(today.year, today.month + 2, 0));
-    final f = projected ?? walletPreview ?? book.forecast(card, end);
-    final gap = f.firstShortage;
-    final first = gap == null
-        ? null
-        : f.steps.where((s) => s.entry.day == gap && s.balance < 0).firstOrNull;
-    final tone = gap == null
-        ? context.positive
-        : context.dark
-        ? const Color(0xffee9b63)
-        : const Color(0xffb35221);
-    final reason = first == null
-        ? '当前余额不足'
-        : '${_shortDay(first.entry.day)}扣 ${first.entry.title} 时不够';
-    final when = until == null ? '到下个月底' : '到${_shortDay(end)}';
-    String explanation() {
-      if (f.steps.isEmpty) return '这段时间没有待扣账单';
-      if (walletPreview != null) {
-        if (gap != null) {
-          return masked ? reason : '$reason，最多差 ${cash(f.gap, card.unit)}';
-        }
-        final prefix = '扣完 ${f.steps.length} 笔周期账单后';
-        return masked
-            ? '$prefix余额还够'
-            : '$prefix还剩 ${cash(f.finalBalance, card.unit)}';
-      }
-      return gap != null
-          ? '$reason，$when最多差${cash(f.gap, card.unit)}'
-          : '$when，最低余额 ${cash(f.minimum, card.unit)}';
-    }
-
-    return GestureDetector(
-      key: large ? null : const Key('forecast'),
-      behavior: HitTestBehavior.opaque,
-      onTap: large || masked ? null : () => forecastPage(card),
-      child: _BillBlock(
-        [
-          Row(
-            children: [
-              Expanded(
-                child: fitText(
-                  '余额推演',
-                  type(15.5, weight: strong),
-                  alignment: Alignment.centerLeft,
-                ),
-              ),
-              Text(
-                '到 ${_shortDay(end)}',
-                style: type(13, color: context.secondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          if (hidden)
-            Text('••••', style: type(14, color: context.secondary))
-          else ...[
-            Text(
-              explanation(),
-              style: type(
-                13.5,
-                height: 1.44,
-                color: f.steps.isEmpty ? context.secondary : tone,
-              ),
-            ),
-            if (large && f.steps.any((s) => s.entry.intent != Flow.expense))
-              Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: Text(
-                  '已计入计划中的还款、转账和收入',
-                  style: type(12.5, color: context.secondary),
-                ),
-              ),
-            if (!masked && f.steps.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(3, 17, 5, 10),
-                child: SizedBox(
-                  height: large ? 123 : 76,
-                  width: double.infinity,
-                  child: CustomPaint(painter: _ForecastLine(f, tone, tone)),
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(
-                    child: fitText(
-                      '现在 ${cash(f.initial, card.unit)}',
-                      type(12, color: context.secondary),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: fitText(
-                      '${_shortDay(end)}  ${cash(f.finalBalance, card.unit)}',
-                      type(12, color: context.secondary),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ],
-        padding: const EdgeInsets.all(16),
-        rules: false,
-        fixedShadow: walletPreview != null,
-      ),
-    );
-  }
+  Widget _projectionCard(Account card) => _CashPreview(
+    host: this,
+    card: card,
+    path: book.forecast(card, book.cardBillEnd),
+    masked: covered(card),
+    end: book.cardBillEnd,
+  );
 
   Future<void> _projection(Account original) async {
     int period = 1;
     await surface<void>(
-      (context) => StatefulBuilder(
-        builder: (ctx, redraw) {
-          final card = book.card(original.id) ?? original;
-          final end = [
-            30,
-            dayOffset(DateTime(today.year, today.month + 2, 0)),
-            90,
-            365,
-          ][period];
-          final f = book.forecast(card, end);
-          void update() {
-            if (ctx.mounted) redraw(() {});
-          }
+      (context) => watchLedger(
+        (_) => StatefulBuilder(
+          builder: (ctx, redraw) {
+            final card = book.card(original.id) ?? original;
+            final end = [30, book.cardBillEnd, 90, 365][period];
+            final f = book.forecast(card, end);
+            final mask = hidden || covered(card);
+            final credit = card.type.debtLike;
+            final shortage = !hidden && !credit && f.gap > 0;
+            String shown(int n) => mask ? '••••' : visibleCash(n, card.unit);
+            void update() {
+              if (ctx.mounted) redraw(() {});
+            }
 
-          return _BillPage([
-            _Segments(
-              ['30 天', '下月底', '90 天', '一年'],
-              period,
-              (i) => redraw(() => period = i),
-              reduce: reduce,
-            ),
-            const SizedBox(height: 15),
-            _projectionCard(card, until: end, large: true, projected: f),
-            const SizedBox(height: 14),
-            _BillBlock([
-              _BillLine('当前余额', visibleCash(f.initial, card.unit)),
-              _BillLine('期末余额', visibleCash(f.finalBalance, card.unit)),
-              _BillLine('最低余额', visibleCash(f.minimum, card.unit)),
-              if (f.firstShortage != null && !hidden)
-                _BillLine('首次不足', _longDay(f.firstShortage!)),
-              if (f.gap > 0 && !hidden)
-                _BillLine('最大缺口', cash(f.gap, card.unit)),
-            ]),
-            if (f.gap > 0 && !hidden)
-              Padding(
-                padding: const EdgeInsets.only(top: 13),
-                child: _Button(
-                  '转入',
-                  () async {
-                    await edit(startFlow: Flow.transfer, destination: card.id);
-                    update();
-                  },
-                  primary: true,
-                  fill: true,
-                ),
+            return _BillPage([
+              _Segments(
+                ['30 天', '下月底', '90 天', '一年'],
+                period,
+                (i) => redraw(() => period = i),
+                reduce: reduce,
               ),
-            if (f.steps.isNotEmpty) ...[
-              _BillHeading('每笔之后的余额', '${f.steps.length} 笔'),
-              _BillBlock([
-                for (final step in f.steps.take(80))
-                  GestureDetector(
-                    onTap: () async {
-                      await plannedDetail(step.entry);
-                      update();
-                    },
-                    behavior: HitTestBehavior.opaque,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Row(
-                        children: [
-                          _EntryIcon(book, step.entry, size: 37),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  step.entry.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: type(14.5, weight: semibold),
-                                ),
-                                const SizedBox(height: 5),
-                                fitText(
-                                  '${_shortDay(step.entry.day)}  ${visibleCash(step.entry.movement(card.id), card.unit)}',
-                                  type(12, color: ctx.secondary),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Flexible(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: fitText(
-                                visibleCash(step.balance, card.unit),
-                                type(
-                                  14,
-                                  weight: strong,
-                                  color: step.balance < 0 && !hidden
-                                      ? ctx.accent
-                                      : ctx.text,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+              const SizedBox(height: 15),
+              _BillBlock(
+                [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: fitText(
+                          '余额推演',
+                          type(16, weight: strong),
+                          alignment: Alignment.centerLeft,
+                        ),
                       ),
+                      Expanded(
+                        child: fitText(
+                          '至 ${_shortDay(end)}',
+                          type(13, color: ctx.secondary),
+                          alignment: Alignment.centerRight,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: fitText(
+                      shown(f.finalBalance),
+                      type(26, weight: strong),
+                      alignment: Alignment.centerLeft,
                     ),
                   ),
-                if (f.steps.length > 80)
-                  _BillLine(
-                    '未来计划',
-                    '全部',
-                    tap: () async {
-                      await browse(
-                        '未来计划',
-                        f.steps.map((e) => e.entry).toList(),
+                  if (f.steps.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        '暂无计划',
+                        style: type(14, color: ctx.secondary),
+                      ),
+                    )
+                  else if (mask && !hidden)
+                    _WalletTrace(
+                      f,
+                      end,
+                      masked: true,
+                      credit: credit,
+                      detail: true,
+                    )
+                  else if (!mask)
+                    _CashGraph(
+                      key: ValueKey((card.id, book.revision, end, card.unit)),
+                      path: f,
+                      end: end,
+                      open: (entry) async {
+                        await plannedDetail(entry);
+                        update();
+                      },
+                      unit: card.unit,
+                      host: this,
+                      credit: credit,
+                    ),
+                ],
+                padding: const EdgeInsets.all(16),
+                rules: false,
+              ),
+              if (!hidden && (!mask && f.steps.isNotEmpty || shortage)) ...[
+                const SizedBox(height: 14),
+                _BillBlock([
+                  if (f.steps.isNotEmpty && !mask)
+                    _BillLine('当前余额', shown(f.initial)),
+                  if (shortage) ...[
+                    _BillLine('首次不足', _longDay(f.firstShortage!)),
+                    _BillLine('最大缺口', shown(f.gap)),
+                  ] else if (!mask)
+                    _BillLine('最低余额', shown(f.minimum)),
+                ]),
+              ],
+              if (shortage)
+                Padding(
+                  padding: const EdgeInsets.only(top: 13),
+                  child: _Button(
+                    '转入',
+                    () async {
+                      await edit(
+                        startFlow: Flow.transfer,
+                        destination: card.id,
                       );
                       update();
                     },
+                    primary: true,
+                    fill: true,
                   ),
-              ]),
-            ],
-          ], title: card.name);
-        },
+                ),
+              if (f.steps.isNotEmpty) ...[
+                _BillHeading(mask ? '计划收支' : '每笔之后的余额', '${f.steps.length} 笔'),
+                _BillBlock([
+                  for (final step in f.steps.take(80))
+                    GestureDetector(
+                      onTap: () async {
+                        await plannedDetail(step.entry);
+                        update();
+                      },
+                      behavior: HitTestBehavior.opaque,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Row(
+                          children: [
+                            _EntryIcon(book, step.entry, size: 37),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    step.entry.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type(14.5, weight: semibold),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  fitText(
+                                    mask
+                                        ? _shortDay(step.entry.day)
+                                        : '${_shortDay(step.entry.day)}  ${visibleCash(step.entry.movement(card.id), card.unit)}',
+                                    type(12, color: ctx.secondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: fitText(
+                                  mask
+                                      ? switch (step.entry.intent) {
+                                          Flow.income => '待收',
+                                          Flow.transfer =>
+                                            step.entry.to == card.id
+                                                ? '转入'
+                                                : '转出',
+                                          _ => '待扣',
+                                        }
+                                      : shown(step.balance),
+                                  type(
+                                    14,
+                                    weight: strong,
+                                    color: step.balance < 0 && !credit && !mask
+                                        ? ctx.accent
+                                        : ctx.text,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (f.steps.length > 80)
+                    _BillLine(
+                      '未来计划',
+                      '全部',
+                      tap: () async {
+                        await browse(
+                          '未来计划',
+                          f.steps.map((e) => e.entry).toList(),
+                        );
+                        update();
+                      },
+                    ),
+                ]),
+              ],
+            ], title: card.name);
+          },
+        ),
       ),
       routeName: 'projection',
     );

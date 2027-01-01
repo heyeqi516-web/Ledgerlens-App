@@ -68,6 +68,9 @@ void main() {
       'income': '¥21.00',
       'balance': '待折合',
     });
+    expect(first['budgets'][first['budgetDates']['2026-12-29']], {
+      'unavailable': true,
+    });
     b.rates['USD'] = const Quote(5000000, '2026-12-29', 'test');
     b.touch();
     expect(

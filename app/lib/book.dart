@@ -15,7 +15,12 @@ part 'liability.dart';
 part 'analysis.dart';
 part 'questions.dart';
 part 'agent_data.dart';
+part 'posting_edits.dart';
 part 'payment_receipt.dart';
+part 'matching.dart';
+part 'intake.dart';
+part 'receipt_scan.dart';
+part 'refunds.dart';
 part 'merchant_shelf.dart';
 part 'serialization.dart';
 
@@ -94,7 +99,8 @@ int? parseAmount(String s) {
 final _entryClock = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 
 class LedgerBook {
-  factory LedgerBook.showcase() => buildShowcase();
+  factory LedgerBook.showcase({bool extended = false}) =>
+      buildShowcase(extended: extended);
   LedgerBook.blank({this.demo = false});
   LedgerBook() : demo = true {
     budget = 800000;
@@ -202,6 +208,7 @@ class LedgerBook {
   bool demo;
   final records = <String, Entry>{};
   final plans = <String, Entry>{};
+  final _refunds = <String, List<Entry>>{};
   final linked = <String, String>{};
   final pausedAuto = <String>{};
   final autoHolds = <String>{};
@@ -219,6 +226,16 @@ class LedgerBook {
   BookedRates? _latestPostingRates;
   final options = <String, dynamic>{};
   final shops = MerchantShelf();
+  final _importRefs = <String, String>{};
+  final _importedIds = <String>{};
+  bool imported(Entry row) => _importedIds.contains(row.id);
+  bool seenImport(String key) => records.containsKey(_importRefs[key]);
+  void linkImport(String key, String id) {
+    _importRefs[key] = id;
+    _importedIds.add(id);
+  }
+
+  final merchantRules = <String, String>{};
   final merchants = <String, String>{};
   final titleMarks = <String, String>{};
   Json? draft;
@@ -268,6 +285,8 @@ class LedgerBook {
   );
 
   Entries get all => _ordered ??= _mergeDays();
+  List<int> get _reverseDays =>
+      _descendingDays ??= (_days.keys.toList()..sort((a, b) => b.compareTo(a)));
 
   // A save used to sort every historical posting again. Both insert and
   // decode already order the day buckets by time and ID. Copy those runs
@@ -278,8 +297,7 @@ class LedgerBook {
     if (records.isEmpty) return due.toList();
     // The validation-only decoder intentionally omits its secondary index.
     if (_days.isEmpty) return [...records.values, ...due]..sort(compareEntries);
-    final dates = _descendingDays ??= (_days.keys.toList()
-      ..sort((a, b) => b.compareTo(a)));
+    final dates = _reverseDays;
     final results = List<Entry>.filled(
       records.length + due.length,
       records.values.first,
@@ -343,19 +361,19 @@ class LedgerBook {
     ];
   }
 
-  int spent(DaySpan span, {String? categoryId}) {
-    final total = FenTotal();
-    for (final e in records.values) {
-      if (!e.budgetExpense || !span.contains(e.day)) continue;
-      final id = categoryKey(e);
-      if (categoryId == null ||
-          categoryId == id ||
-          category(id)?.parent == categoryId) {
-        total.add(e);
-      }
-    }
-    return total.value;
-  }
+  Iterable<Entry> budgetRows(
+    DaySpan span, {
+    String? categoryId,
+    Iterable<Entry>? candidates,
+  }) => (candidates ?? records.values).where((e) {
+    if (!e.budgetExpense || !span.contains(e.day)) return false;
+    if (categoryId == null) return true;
+    final id = categoryKey(e);
+    return id == categoryId || category(id)?.parent == categoryId;
+  });
+
+  int spent(DaySpan span, {String? categoryId}) =>
+      preciseSum(budgetRows(span, categoryId: categoryId));
 
   int get monthRemaining => budget - spent(Period.month.at(0));
   int get dailyRoom =>
@@ -389,6 +407,16 @@ class LedgerBook {
     bool historical = false,
   }) {
     _validatePrecision(e);
+    if (e.incomeLabels case final prior?) {
+      if (!e.isRefund ||
+          prior.title.trim().isEmpty ||
+          prior.title.length > 140 ||
+          prior.subtype.length > 160 ||
+          prior.category.isNotEmpty &&
+              category(prior.category)?.income != true) {
+        throw const FormatException('原收入信息无效');
+      }
+    }
     if (e.id.isNotEmpty &&
         (!_validId(e.id) ||
             !e.planned && _historicalPlans.contains(e.id) ||
@@ -417,7 +445,7 @@ class LedgerBook {
         e.received < -maxUnits ||
         e.raw == 0 ||
         (e.unit == 'CNY' && e.raw != e.fen) ||
-        (!e.correction && (e.raw < 0 || e.fen < 0)) ||
+        (!e.correction && !e.isRefund && (e.raw < 0 || e.fen < 0)) ||
         (e.correction && e.fen != 0 && e.raw.sign != e.fen.sign)) {
       throw const FormatException('请输入有效金额');
     }
@@ -514,6 +542,15 @@ class LedgerBook {
     final occurrences = <String>{};
     int receipts = records.length, scheduled = plans.length;
     for (final e in remove) {
+      // The transfer owns the fee. Its editor can replace or remove both
+      // rows, but a stale child action cannot detach the charge on its own.
+      if (e.link.startsWith('fee:') && !oldIds.contains(e.link.substring(4))) {
+        throw const FormatException('请一并编辑转账及手续费');
+      }
+      if (hasRefunds(e) &&
+          !insert.any((r) => r.id == e.id && compatiblePurchase(e, r))) {
+        throw const FormatException('请先撤销关联退款');
+      }
       if (!identical(records[e.id] ?? plans[e.id], e)) {
         throw const FormatException('原记录已更改');
       }
@@ -537,8 +574,8 @@ class LedgerBook {
         final prior = remove
             .where((old) => old.occurrence == e.occurrence)
             .firstOrNull;
-        if (prior != null &&
-            prior.account == e.account &&
+        if (prior == null) throw const FormatException('修改记录不能变更账单期次');
+        if (prior.account == e.account &&
             prior.unit == e.unit &&
             (prior.advanceId != null && e.flow == Flow.expense ||
                 prior.flow == Flow.expense && e.advanceId != null ||
@@ -565,12 +602,29 @@ class LedgerBook {
         receipts++;
       }
     }
+    // Editing or splitting a paid bill may move its marker to a sibling.
+    // Only an explicit withdrawal may reopen that occurrence for posting.
+    for (final old in remove) {
+      if (old.occurrence.isNotEmpty && !occurrences.contains(old.occurrence)) {
+        throw const FormatException('请先撤销本期入账');
+      }
+    }
     if (receipts > 150000 || scheduled > 2000) {
       throw const FormatException('账本条目已达上限');
     }
     if (insert.any((e) => e.link.isNotEmpty)) {
       final pending = {for (final e in insert) e.id: e};
       final fees = <String>{};
+      final amounts = <String, int>{};
+      for (final e in insert) {
+        if (e.refundOf case final id?) {
+          final total = (amounts[id] ?? refunded(id, except: oldIds)) - e.raw;
+          amounts[id] = total;
+          if (total > (records[id]?.raw ?? 0)) {
+            throw const FormatException('超过可退金额');
+          }
+        }
+      }
       if (insert.any((e) => e.link.startsWith('fee:'))) {
         for (final e in records.values) {
           if (e.link.startsWith('fee:') && !oldIds.contains(e.id)) {
@@ -604,6 +658,7 @@ class LedgerBook {
       plans[e.id] = e;
     } else {
       records[e.id] = e;
+      _indexRefund(e);
       final entries = _days[e.day] ?? _newDay(e.day);
       // A bulk import may include many entries on one day. Preserve sort
       // order at insertion instead of sorting the entire bucket every time.
@@ -632,6 +687,7 @@ class LedgerBook {
     if (!identical(old, original)) {
       throw const FormatException('原记录已更改，请重新打开');
     }
+    if (old.isRefund || hasRefunds(old)) throw const FormatException('请在原单中修改');
     final updated = _pricePosting(next.copy(id: old.id), previous: old);
     _checkBatch([updated], remove: [old]);
     if (old.transfer && !old.planned && feeOf(old) != null) {
@@ -649,6 +705,10 @@ class LedgerBook {
       plans.remove(old.id);
     } else {
       records.remove(old.id);
+      if (old.refundOf case final id?) {
+        _refunds[id]?.remove(old);
+        if (_refunds[id]?.isEmpty == true) _refunds.remove(id);
+      }
       _days[old.day]?.remove(old);
       if (old.occurrence.isNotEmpty) linked.remove(old.occurrence);
     }

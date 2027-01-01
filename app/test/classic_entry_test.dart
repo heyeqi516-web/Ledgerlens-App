@@ -163,7 +163,7 @@ void main() {
       await tap(t, '接着填');
       expect(find.text('13 + 5'), findsOneWidget);
       await tap(t, const Key('key-完成'));
-      expect(find.text('继续填写草稿'), findsNothing);
+      expect(find.byKey(const Key('draft-ticket')), findsNothing);
       expect(find.text('已记一笔 · 支出 ¥18.00'), findsOneWidget);
       expect(t.takeException(), isNull);
     },

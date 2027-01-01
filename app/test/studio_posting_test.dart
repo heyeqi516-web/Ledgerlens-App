@@ -1,3 +1,5 @@
+import 'hold_harness.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
 import 'package:ledger/period.dart';
@@ -91,6 +93,7 @@ void main() {
       await t.pumpAndSettle();
       expect(o.day, -1);
       Future<void> quick() async {
+        await selectQuickHold(t);
         await t.longPress(id('tab-2'));
         await t.pumpAndSettle();
         await t.tap(id(key).last);

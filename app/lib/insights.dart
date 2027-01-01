@@ -224,11 +224,7 @@ extension _Evidence on _OverviewState {
       ],
       if (rows.isNotEmpty && !w.net) ...[
         const SizedBox(height: 18),
-        group(
-          w.flow == Flow.expense ? '消费洞察' : '收入洞察',
-          '${rows.length} 笔',
-          () => browse(span.label, rows),
-        ),
+        group('建议', '${rows.length} 笔', () => browse(span.label, rows)),
         panelPaper(
           Column(
             children: [

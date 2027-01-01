@@ -1,7 +1,5 @@
 part of 'book.dart';
 
-typedef ReviewRow = ({Entry before, Entry after});
-
 /// Capabilities are scoped to one foreground connection and one book instance.
 class LedgerReview {
   LedgerReview(this.book, {required this.details});
@@ -14,26 +12,7 @@ class LedgerReview {
   String state = 'idle';
 
   Never _invalid() => throw const FormatException('请核对请求参数和权限');
-  int _indexVersion = -1;
-  final _advances = <String>{};
-  bool _eligible(Entry e) {
-    if (_indexVersion != book.revision) {
-      _advances.clear();
-      for (final row in book.records.values) {
-        if (row._origin case final source?) _advances.add(source.id);
-      }
-      _indexVersion = book.revision;
-    }
-    return e.counts &&
-        e.occurrence.isEmpty &&
-        e.link.isEmpty &&
-        !_advances.contains(e.id);
-  }
-
-  bool _visible(Category c) =>
-      !c.hidden &&
-      (c.parent.isEmpty || book.category(c.parent)?.hidden == false);
-
+  late final _editor = PostingEdits(book);
   Map<String, dynamic> request(String method, Map<String, dynamic> args) {
     if (method == 'status' && args.isEmpty) {
       return {'state': state, 'pending': pending.length, 'details': details};
@@ -42,7 +21,7 @@ class LedgerReview {
       return {
         'categories': [
           for (final c in book.categories)
-            if (_visible(c))
+            if (_editor.visible(c))
               {
                 'id': c.id,
                 'name': c.name,
@@ -71,24 +50,18 @@ class LedgerReview {
         if (e == null ||
             !identical(book.records[e.id], e) ||
             !seen.add(e.id) ||
-            !_eligible(e)) {
+            !_editor.eligible(e)) {
           _invalid();
         }
-        var next = e;
-        if (edit.containsKey('category')) {
-          final id = edit['category'];
-          if (id is! String) _invalid();
-          final c = book.category(id);
-          if (c == null || !_visible(c) || c.income != e.income) _invalid();
-          if (book.categoryKey(e) != id) {
-            next = e.copy(kind: c.icon, categoryId: id, subtype: c.name);
-          }
+        if (edit.containsKey('category') && edit['category'] is! String ||
+            edit.containsKey('excludeBudget') && edit['excludeBudget'] is! bool) {
+          _invalid();
         }
-        if (edit.containsKey('excludeBudget')) {
-          final value = edit['excludeBudget'];
-          if (value is! bool || e.income) _invalid();
-          if (value != e.excludeBudget) next = next.copy(excludeBudget: value);
-        }
+        final next = _editor.changed(
+          e,
+          categoryId: edit['category'],
+          exclude: edit['excludeBudget'],
+        );
         if (identical(e, next)) _invalid();
         result.add((before: e, after: next));
       }
@@ -121,7 +94,7 @@ class LedgerReview {
       final page = rows.skip(offset).take(31).toList();
       final result = <Map<String, dynamic>>[];
       for (final e in page.take(30)) {
-        final editable = _eligible(e);
+        final editable = _editor.eligible(e);
         if (editable) {
           if (_seen.length >= 600) _seen.remove(_seen.keys.first);
           _seen[e.id] = e;
@@ -131,6 +104,7 @@ class LedgerReview {
           'date': stamp(dateAt(e.day)),
           'title': e.title,
           'flow': e.flow.name,
+          if (e.isRefund) 'refundOf': e.refundOf,
           'category': book.categoryKey(e),
           'label': book.labelOf(e),
           'nativeMinor': e.raw,
@@ -175,15 +149,7 @@ class LedgerReview {
     if (pending.isEmpty || _version != book.revision) {
       throw const FormatException('账本已变动');
     }
-    final before = pending.map((r) => r.before).toList();
-    final after = pending.map((r) => r.after).toList();
-    book._checkBatch(after, remove: before, historical: true);
-    for (final e in before) {
-      book._detach(e);
-    }
-    for (final e in after) {
-      book._insert(e);
-    }
+    _editor.commit(pending, _version);
     _pending = const [];
     _seen.clear();
     state = 'saving';

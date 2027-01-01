@@ -213,7 +213,7 @@ extension _Plans on _OverviewState {
     if (classic) return _billingPage();
     int filter = 0;
     await panel(
-      '周期与计划',
+      '周期账单',
       (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
           final plans =

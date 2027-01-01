@@ -153,7 +153,10 @@ void main() {
       expect(key('chat-mode'), findsOneWidget);
       await tap(t, key('chat-prompt-0'));
       await tap(t, key('chat-new'));
-      expect(key('chat-new'), findsNothing);
+      expect(key('chat-new'), findsOneWidget);
+      await t.tap(key('chat-new'));
+      await t.pump(const Duration(milliseconds: 200));
+      expect(find.text('已经是新对话了'), findsOneWidget);
       await tap(t, key('chat-history'));
       await tap(t, find.text('这个月花了多少？').last);
       expect(key('chat-new'), findsOneWidget);
@@ -171,8 +174,33 @@ void main() {
     });
     await boot(t, classic: true);
     await show(t, '支付通知记账');
+    expect(find.text('测试中 · 可能漏记，请核对账单'), findsOneWidget);
     expect(find.textContaining('示例账本不接收'), findsOneWidget);
     expect(calls.where((k) => k.startsWith('payment')), isEmpty);
+  });
+  testWidgets('payment beta warning fits dark narrow screens and large type', (
+    t,
+  ) async {
+    await boot(
+      t,
+      classic: true,
+      night: true,
+      size: const Size(320, 640),
+      scale: 1.7,
+    );
+    await show(t, '支付通知记账');
+    final warning = key('payment-beta');
+    final text = find.descendant(of: warning, matching: find.byType(Text));
+    expect(t.widget<Text>(text).data, '测试中 · 可能漏记，请核对账单');
+    expect(t.getRect(warning).contains(t.getRect(text).bottomRight), isTrue);
+    expect(t.getRect(warning).bottom, lessThan(640));
+    final dynamic app = t.state(find.byType(Ledger));
+    app.chooseLocale('en');
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(text).data, contains('Some payments may be missed'));
+    expect(t.getRect(warning).contains(t.getRect(text).bottomRight), isTrue);
+    expect(t.getRect(warning).bottom, lessThan(640));
+    expect(t.takeException(), isNull);
   });
   testWidgets(
     'personal ledger only acknowledges notification after durable write',
@@ -216,7 +244,21 @@ void main() {
       expect(cold.book.records.length, 1);
       expect(cold.book.balance('card'), 7800);
       expect(find.byType(Overview), findsOneWidget);
+      await show(t, '支付通知记账');
+      expect(find.text('测试中 · 可能漏记，请核对账单'), findsOneWidget);
+      expect(key('notice-wx'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
+      // Opening a search result saves the recent action in the background.
+      var flushed = false;
+      lib.flush().then((_) => flushed = true);
+      for (int i = 0; i < 100 && !flushed; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      expect(flushed, isTrue);
+      expect(lib.failed, isFalse, reason: lib.problem);
     },
   );
 }

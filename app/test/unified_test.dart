@@ -178,7 +178,7 @@ void main() {
     expect(b.rootLabel(item), '餐饮');
   });
 
-  testWidgets('settings controls budget period without an onboarding screen', (
+  testWidgets('budget settings return to settings and leave the tour opt-in', (
     t,
   ) async {
     await boot(t, classic: true, size: const Size(360, 745));
@@ -193,9 +193,14 @@ void main() {
     expect(host.prefs['budget.focus'], 'week');
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    expect(find.text('使用引导'), findsNothing);
+    final replay = key('replay-tour');
+    expect(
+      find.descendant(of: replay, matching: find.text('使用引导')),
+      findsOneWidget,
+    );
+    expect(ModalRoute.isCurrentOf(t.element(replay)), isTrue);
     expect(host.tab, 4);
-    expect(key('guide-next'), findsNothing);
+    expect(key('try-tour'), findsNothing);
   });
   testWidgets('weekly focus does not replace either budget or the ledger', (
     t,
@@ -209,6 +214,8 @@ void main() {
     });
     await t.pumpAndSettle();
     final count = b.records.length;
+    expect(key('budget-focus'), findsNothing);
+    await tap(t, 'summary-budget');
     final switcher = key('budget-focus');
     await Scrollable.ensureVisible(t.element(switcher), alignment: .5);
     await t.pumpAndSettle();

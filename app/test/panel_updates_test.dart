@@ -383,6 +383,107 @@ void main() {
     },
   );
 
+  testWidgets(
+    'resumed draft keeps the latest edit on cancel, then stays deleted across lifecycle and close',
+    (t) async {
+      final lib = await _open(t);
+      final dynamic owner = t.state(find.byType(Overview));
+      final count = lib.book.records.length;
+      owner.change(() {
+        lib.book.draft = {'amount': '938.25', 'title': '本地草稿'};
+        owner.hidden = true;
+      });
+      await t.pumpAndSettle();
+      await tap(t, const Key('draft-ticket'));
+      final remove = _by('entry-discard');
+      expect(t.getCenter(remove).dx, greaterThan(290));
+      expect(t.getCenter(remove).dy, lessThan(110));
+      expect(find.textContaining('938', findRichText: true), findsNothing);
+      await t.enterText(_by('entry-note'), '刚改的备注');
+      await t.pump();
+      await t.tap(remove);
+      await t.pumpAndSettle();
+      final snapshot = lib.book.draft!;
+      expect(snapshot['note'], '刚改的备注');
+      expect(snapshot['amount'], '938.25');
+      expect(find.text('丢弃草稿？'), findsOneWidget);
+      expect(find.textContaining('938', findRichText: true), findsNothing);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump(const Duration(milliseconds: 700));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(lib.book.draft, same(snapshot));
+      expect(find.text('刚改的备注'), findsOneWidget);
+      await tap(t, const Key('entry-discard'));
+      final pending = lib.nextSave = Completer<bool>();
+      await tap(t, '丢弃');
+      expect(lib.book.draft, isNull);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump(const Duration(milliseconds: 700));
+      expect(lib.book.draft, isNull);
+      pending.complete(true);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      expect(_by('merchant'), findsNothing);
+      expect(_by('draft-ticket'), findsNothing);
+      expect(find.text('接着填'), findsNothing);
+      expect(lib.drafts.last, isNull);
+      expect(lib.book.draft, isNull);
+      expect(lib.book.records.length, count);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'fresh draft stays editable if discarding fails and resets on another entry',
+    (t) async {
+      final lib = await _open(t);
+      await t.tap(find.byIcon(Icons.add_rounded).first);
+      await t.pumpAndSettle();
+      expect(_by('entry-discard'), findsNothing);
+      await press(t, '42');
+      await tap(t, const Key('entry-discard'));
+      final draft = lib.book.draft;
+      expect(draft?['amount'], '42');
+      lib.failNext = true;
+      await tap(t, '丢弃');
+      expect(lib.book.draft, same(draft));
+      expect(lib.drafts.last, same(draft));
+      expect(_by('entry-discard').hitTestable(), findsOneWidget);
+      await tap(t, const Key('key-再记'));
+      expect(_by('entry-discard'), findsNothing);
+      expect(lib.book.draft, isNull);
+      await press(t, '28');
+      await tap(t, const Key('entry-discard'));
+      await tap(t, '丢弃');
+      expect(lib.book.draft, isNull);
+      expect(lib.book.records.values.where((e) => e.raw == 4200), hasLength(1));
+      expect(lib.book.records.values.where((e) => e.raw == 2800), isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'discarding a stale draft does not overwrite its replacement when the editor closes',
+    (t) async {
+      final lib = await _open(t);
+      await t.tap(find.byIcon(Icons.add_rounded).first);
+      await t.pumpAndSettle();
+      await press(t, '21');
+      await tap(t, const Key('entry-discard'));
+      final newer = <String, dynamic>{'amount': '34'};
+      lib.book.draft = newer;
+      await tap(t, '丢弃');
+      expect(lib.book.draft, same(newer));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(lib.book.draft, same(newer));
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets('closing during a pending write retries only a failed draft', (
     t,
   ) async {

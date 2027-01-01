@@ -112,18 +112,14 @@ extension HistoricalValuation on LedgerBook {
     final span = weekly
         ? rangeFor(Period.week, anchor: anchor)
         : Period.month.at(anchor);
-    if (categoryId != null) {
-      return BudgetStatus(
-        inBase(caps[categoryId] ?? 0),
-        allocations(span, posted: true)[categoryId] ?? 0,
-        span,
-      );
-    }
+    final limit = categoryId != null
+        ? caps[categoryId] ?? 0
+        : weekly
+        ? weekBudget
+        : budget;
     return BudgetStatus(
-      inBase(weekly ? weekBudget : budget),
-      postedTotal(
-        records.values.where((e) => e.budgetExpense && span.contains(e.day)),
-      ),
+      inBase(limit),
+      postedTotal(budgetRows(span, categoryId: categoryId)),
       span,
     );
   }

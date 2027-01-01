@@ -24,9 +24,12 @@ void main() {
             }
           });
           await t.pumpAndSettle();
+          final expected = BrandTile.stored(transparent, 42).image;
           final marks = find.descendant(
             of: find.byKey(const Key('deck')),
-            matching: find.byKey(const ValueKey(transparent)),
+            matching: find.byWidgetPredicate(
+              (w) => w is BrandTile && w.image == expected,
+            ),
           );
           expect(marks.evaluate().length, greaterThanOrEqualTo(2));
           final plates = find.ancestor(

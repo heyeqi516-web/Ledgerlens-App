@@ -146,7 +146,7 @@ extension _Panels on _OverviewState {
         return;
       }
     }
-    if (classic) {
+    if (classic || e.isRefund || book.hasRefunds(e)) {
       await receipt(e);
       return;
     }

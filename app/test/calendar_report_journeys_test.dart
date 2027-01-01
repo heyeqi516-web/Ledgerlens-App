@@ -104,7 +104,7 @@ void main() {
       await t.drag(by('calendar-swipe'), const Offset(-265, 0));
       await t.pumpAndSettle();
       expect(find.text('1月1日 周五'), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('1月1日.*2 笔待扣账单')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('1月1日.*2 笔周期账单')), findsOneWidget);
       await hit(t, by('date-6'));
       expect(find.text('1月4日 周一'), findsOneWidget);
       expect(find.text('1月4日  ·  待扣'), findsOneWidget);
@@ -262,12 +262,26 @@ void main() {
       }
 
       verifyPlacement();
-      await t.tapAt(const Offset(236, 352));
-      await t.pumpAndSettle();
+      final category = by('classic-category-0');
+      final name = t
+          .widget<Text>(
+            find.descendant(of: category, matching: find.byType(Text)).first,
+          )
+          .data!;
+      await hit(t, category);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.textContaining('$name · '),
+        ),
+        findsOneWidget,
+      );
       await pop(t);
       verifyPlacement();
       await hit(t, by('classic-kind-1'));
-      expect(find.text('未选商户的支出按名称汇总'), findsOneWidget);
+      expect(find.text('未选商户的支出按名称汇总'), findsNothing);
+      expect(find.byKey(const Key('classic-merchant-0')), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );
@@ -280,6 +294,11 @@ void main() {
       final book = host.book as LedgerBook;
       host.change(() {
         book.rates.remove('BTC');
+        book.rates['USD'] = const Quote(
+          7200000,
+          '2026-12-31',
+          'ExchangeRate-API',
+        );
         book.add(
           const Entry(
             0,
@@ -300,6 +319,13 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('1 笔缺少报价，未计入折合'), findsOneWidget);
       await _see(t, by('classic-unit-BTC'));
+      expect(find.textContaining('ExchangeRate-API'), findsNothing);
+      expect(find.textContaining('CoinGecko'), findsNothing);
+      expect(find.text('在线汇率 · 12月31日'), findsOneWidget);
+      await hit(t, by('report-rates'));
+      expect(by('price-refresh'), findsOneWidget);
+      expect(find.textContaining('ExchangeRate-API'), findsOneWidget);
+      await pop(t);
       await hit(t, by('classic-unit-BTC'));
       final sheet = find.byType(BottomSheet);
       Finder inside(String text) =>

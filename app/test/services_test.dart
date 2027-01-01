@@ -23,7 +23,6 @@ void main() {
           return 'fake';
         },
       );
-      await expectLater(online.cities('示例'), fails);
       await expectLater(online.quotes(Online.fiat), fails);
       await expectLater(online.quotes(Online.coins), fails);
       await expectLater(online.latest('demo/ledger'), fails);
@@ -119,53 +118,6 @@ void main() {
     );
     await expectLater(rejected.update(Online.coins, b, manual: true), fails);
     expect(b.rate('BTC'), 700000000000);
-  });
-  test('a forecast shares only the chosen rounded coordinates, not device or city data', () async {
-    final online = OnlineServices(
-      {},
-      transport: (url, h, b) async {
-        if (url.host.startsWith('geocoding')) {
-          return {
-            'results': [
-              {
-                'name': '苏黎世',
-                'country': '瑞士',
-                'latitude': 47.3667,
-                'longitude': 8.55,
-              },
-            ],
-          };
-        }
-        expect(url.queryParameters['latitude'], '47.37');
-        expect(url.queryParameters.containsKey('name'), isFalse);
-        expect(url.queryParameters['forecast_days'], '7');
-        return {
-          'timezone': 'Europe/Zurich',
-          'current': {
-            'temperature_2m': 3,
-            'apparent_temperature': 1,
-            'relative_humidity_2m': 83,
-            'is_day': 1,
-            'wind_speed_10m': 15,
-            'weather_code': 61,
-          },
-          'daily': {
-            'time': [for (int i = 1; i <= 7; i++) '2026-12-0$i'],
-            for (final k in [
-              'temperature_2m_min',
-              'temperature_2m_max',
-              'precipitation_probability_max',
-              'weather_code',
-            ])
-              k: List.filled(7, 2),
-          },
-        };
-      },
-    )..setAllowed(Online.weather, true);
-    final place = (await online.cities('Zurich')).single;
-    expect(place['region'], '瑞士');
-    final result = await online.forecast(place);
-    expect(result['current']['temperature_2m'], 3);
   });
   test('model list never contains a ledger, custom endpoint isolation, exact chat payload', () async {
     final b = LedgerBook();

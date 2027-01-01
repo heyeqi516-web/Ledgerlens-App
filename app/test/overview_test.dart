@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/main.dart';
+import 'package:ledger/services.dart' show SendJson;
 import 'package:ledger/book.dart';
 import 'package:material_ui/material_ui.dart' hide Flow;
 
@@ -10,6 +11,7 @@ Future<void> boot(
   bool night = false,
   bool classic = false,
   bool referenceSurface = false,
+  SendJson? transport,
 }) async {
   if (referenceSurface) {
     useReferenceSurface(true);
@@ -26,7 +28,7 @@ Future<void> boot(
     t.view.reset();
     t.platformDispatcher.clearAllTestValues();
   });
-  await t.pumpWidget(Ledger(planG: !classic));
+  await t.pumpWidget(Ledger(planG: !classic, transport: transport));
   await t.pumpAndSettle();
 }
 

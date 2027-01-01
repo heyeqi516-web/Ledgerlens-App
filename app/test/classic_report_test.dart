@@ -532,11 +532,11 @@ void main() {
       await hit(t, 'classic-report-2');
       expect(find.text('每月收支'), findsOneWidget);
       await hit(t, 'classic-period');
-      expect(find.text('看哪一年'), findsOneWidget);
+      expect(find.text('选择年份'), findsOneWidget);
       await hit(t, 'classic-slot-${dayOffset(DateTime(2026))}');
       await hit(t, 'classic-report-1');
       await hit(t, 'classic-period');
-      expect(find.text('每月从几号算起'), findsOneWidget);
+      expect(find.text('月报起始日'), findsOneWidget);
       await hit(t, 'classic-slot-${dayOffset(DateTime(2026, 11))}');
       expect(find.text('11月支出'), findsOneWidget);
       await hit(t, 'classic-next');
@@ -564,13 +564,15 @@ void main() {
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       await hit(t, 'classic-kind-1');
-      expect(find.text('未选商户的支出按名称汇总'), findsOneWidget);
+      expect(find.text('未选商户的支出按名称汇总'), findsNothing);
+      expect(find.byKey(const Key('classic-merchant-0')), findsOneWidget);
       await hit(t, 'classic-merchant-0');
       expect(find.byType(BottomSheet), findsOneWidget);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       await hit(t, 'classic-all-groups');
       expect(find.text('12月 · 全部商户'), findsOneWidget);
+      expect(find.text('未选商户的支出按名称汇总'), findsOneWidget);
       await hit(t, 'classic-rank-0');
       expect(find.byType(BottomSheet), findsNWidgets(2));
       expect(t.takeException(), isNull);
@@ -626,11 +628,12 @@ void main() {
       await hit(t, 'classic-report-2');
       await hit(t, 'tab-0');
       await hit(t, 'drawer-grip');
-      expect(find.text('另有 11 条洞察与建议'), findsOneWidget);
+      expect(find.text('查看建议'), findsOneWidget);
       await hit(t, 'home-insights');
       final heading = key('classic-insights');
       expect(heading, findsOneWidget);
-      expect(t.getTopLeft(heading).dy, lessThan(100));
+      expect(key('classic-idea-drinks'), findsNothing);
+      await hit(t, 'more-insights');
       expect(find.text('本月已超预算 ¥1,089.26'), findsOneWidget);
       Future<void> back() async {
         await t.binding.handlePopRoute();
@@ -670,8 +673,12 @@ void main() {
         night: true,
         scale: 1.5,
       );
+      final dynamic owner = t.state(find.byType(Overview));
+      owner.change(() => owner.prefs['film'] = true);
+      await t.pumpAndSettle();
       await hit(t, 'drawer-grip');
       await hit(t, 'home-insights');
+      await hit(t, 'more-insights');
       await hit(t, 'classic-idea-assistants');
       expect(find.text('Google AI Pro'), findsOneWidget);
       expect(find.text('ChatGPT Plus'), findsOneWidget);
@@ -687,9 +694,56 @@ void main() {
       expect(find.text('Claude Max 5x'), findsNothing);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
-      await hit(t, 'classic-idea-shortage-Plasma 卡');
+      const shortage = 'classic-idea-shortage-Plasma 卡';
+      await t.scrollUntilVisible(
+        key(shortage),
+        260,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 18,
+      );
+      await t.pumpAndSettle();
+      expect(find.textContaining('122.82', findRichText: true), findsNothing);
+      await hit(t, shortage);
       expect(find.text('首次不足'), findsOneWidget);
+      expect(find.text('最大缺口'), findsOneWidget);
+      expect(find.textContaining('122.82', findRichText: true), findsNothing);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      owner.change(() => owner.unveiled.add('Plasma 卡'));
+      await t.pumpAndSettle();
+      await hit(t, shortage);
       expect(find.text(r'$122.82'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'dismiss one tip or a category without disabling the other suggestions',
+    (t) async {
+      await open(t);
+      await hit(t, 'tab-0');
+      await hit(t, 'drawer-grip');
+      await hit(t, 'home-insights');
+      await hit(t, 'idea-menu-budget');
+      await t.tap(find.text('本月隐藏这条'));
+      await t.pumpAndSettle();
+      expect(key('classic-over'), findsNothing);
+      expect(key('classic-change'), findsOneWidget);
+      await hit(t, 'idea-menu-change');
+      await t.tap(find.text('不再提示这类'));
+      await t.pumpAndSettle();
+      expect(key('classic-change'), findsNothing);
+      await hit(t, 'idea-menu-drinks');
+      await t.tap(find.text('管理建议'));
+      await t.pumpAndSettle();
+      await hit(t, 'idea-type-change');
+      await hit(t, 'ideas-restore');
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(key('classic-over'), findsOneWidget);
+      expect(key('classic-change'), findsOneWidget);
+      await hit(t, 'tab-0');
+      expect(key('home-insights'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );

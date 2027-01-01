@@ -3,13 +3,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
 import 'package:ledger/main.dart'
-    show ClassicStatement, Ledger, Overview, device;
+    show BrandTile, ClassicStatement, Ledger, Overview, device;
 import 'package:ledger/period.dart';
 import 'package:ledger/storage.dart';
 import 'package:material_ui/material_ui.dart' hide Flow;
 
 import 'bills_test.dart' show by, hit, pop;
-import 'pass_test.dart' show setField, showAndTap;
+import 'pass_test.dart' show png, setField, showAndTap;
 import 'posting_test.dart' show tap, press;
 import 'recovery_test.dart' show isolated, personal;
 
@@ -57,6 +57,91 @@ Future<void> _amount(WidgetTester t, String number) async {
 void main() {
   setUp(() => setBookDay(DateTime(2028, 1, 3)));
   tearDown(() => setBookDay(sampleDay));
+
+  test('obligation images are validated before any posting', () {
+    final b = _book();
+    final peer = b.card('primary')!;
+    final before = Library.export(b);
+    Account create(String art) => b.openObligation(
+      name: '相机',
+      type: AccountType.debt,
+      unit: 'CNY',
+      raw: 12000,
+      peer: peer,
+      emblem: art,
+    );
+    expect(() => create('oops'), throwsFormatException);
+    expect(Library.export(b), before);
+    final c = create(png);
+    final next = Library.preview(Library.export(b));
+    expect(next.card(c.id)!.emblem, png);
+    expect(next.outstanding(next.card(c.id)!), 12000);
+    expect(next.balance(peer.id), 62000);
+    expect(next.records, hasLength(1));
+  });
+
+  testWidgets(
+    'an instalment uses the same icon in detail, restore and reset without changing amounts',
+    (t) async {
+      final b = _book();
+      final debt = b.openObligation(
+        name: '相机',
+        type: AccountType.installment,
+        raw: 12000,
+        unit: 'CNY',
+      );
+      final plan = b.arrange(
+        debt,
+        b.card('primary')!,
+        start: 2,
+        periods: 3,
+        auto: true,
+      );
+      final due = b.nextDue(plan)!.occurrenceKey;
+      final net = b.position().net;
+      await _mount(t, b);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        device,
+        (call) async => call.method == 'pickEmblem' ? png : null,
+      );
+      await hit(t, by('dock-search'));
+      await hit(t, find.text('欠款'));
+      await hit(t, by('loan-row-${debt.id}'));
+      for (final commit in [false, true]) {
+        await hit(t, find.text('编辑'));
+        await hit(t, by('debt-mark'));
+        expect(t.widget<TextField>(by('mark-query')).controller!.text, '相机');
+        await hit(t, by('mark-photo'));
+        expect(
+          find.descendant(
+            of: by('debt-mark'),
+            matching: find.byType(BrandTile),
+          ),
+          findsOneWidget,
+        );
+        expect(debt.emblem, isEmpty);
+        if (!commit) {
+          await pop(t);
+          expect(debt.emblem, isEmpty);
+        } else {
+          await hit(t, by('debt-save'));
+        }
+      }
+      expect(debt.emblem, png);
+      expect(find.byType(BrandTile), findsWidgets);
+      expect(Library.preview(Library.export(b)).card(debt.id)!.emblem, png);
+      await hit(t, find.text('编辑'));
+      await hit(t, by('debt-mark'));
+      await hit(t, find.text('恢复默认'));
+      expect(debt.emblem, png);
+      await hit(t, by('debt-save'));
+      expect(debt.emblem, isEmpty);
+      expect((b.position().net, b.outstanding(debt)), (net, 12000));
+      expect(b.nextDue(plan)!.occurrenceKey, due);
+      expect(b.records, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'F37 F40 the instalment ticket pins principal and fee until an explicit undo',

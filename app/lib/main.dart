@@ -3,11 +3,17 @@ import 'dart:io';
 import 'dart:typed_data' show Uint32List;
 import 'dart:convert';
 
+import 'package:markdown/markdown.dart' as md;
+
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
-    show LicenseRegistry, LicenseEntryWithLineBreaks;
+    show
+        LicenseRegistry,
+        LicenseEntryWithLineBreaks,
+        SynchronousFuture,
+        listEquals;
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -20,18 +26,22 @@ import 'package:flutter/gestures.dart'
         Drag,
         DragStartBehavior,
         GestureDisposition,
-        HorizontalDragGestureRecognizer;
+        HorizontalDragGestureRecognizer,
+        LongPressGestureRecognizer;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Flow;
 
 import 'book.dart';
+import 'dock_refraction.dart';
 import 'computer_settings.dart';
 export 'computer_settings.dart' show agentPrompt;
 import 'statement_import.dart';
 import 'period.dart';
 import 'studio_series.dart';
 import 'storage.dart';
+import 'backup_vault.dart';
 import 'services.dart';
+import 'network_artwork.dart';
 import 'calendar_ripples.dart';
 import 'tag_motion.dart';
 import 'ticket_detents.dart';
@@ -46,12 +56,25 @@ part 'rolling_ticket.dart';
 part 'light.dart';
 part 'voucher.dart';
 part 'overview.dart';
+part 'onboarding.dart';
 part 'panels.dart';
 part 'receipts.dart';
+part 'capture.dart';
+part 'receipt_review.dart';
+part 'receipt_cleanup.dart';
+part 'receipt_settings.dart';
+part 'intake_actions.dart';
+part 'speech_settings.dart';
+part 'speech_pack.dart';
+part 'hold_voice.dart';
+part 'selection.dart';
 part 'notice.dart';
 part 'appearance.dart';
 part 'settings.dart';
+part 'labels.dart';
+part 'setup_choices.dart';
 part 'setup_checklist.dart';
+part 'network_setup.dart';
 part 'grid_editor.dart';
 part 'category_tiles.dart';
 part 'phone_agent.dart';
@@ -59,10 +82,13 @@ part 'payments.dart';
 
 part 'summaries.dart';
 part 'materials.dart';
+part 'button_motion.dart';
 part 'classic_home.dart';
+part 'draft_ticket.dart';
 part 'studio_home.dart';
 part 'studio_outlook.dart';
 part 'studio_calendar.dart';
+part 'calendar_pool.dart';
 part 'studio_lens.dart';
 part 'studio_dates.dart';
 part 'studio_statement.dart';
@@ -78,8 +104,10 @@ part 'motion_meter.dart';
 part 'classic_day_sheet.dart';
 part 'receipt_roll.dart';
 part 'classic_calendar.dart';
-part 'classic_weather.dart';
 part 'classic_report.dart';
+part 'report_timeline.dart';
+part 'report_composition.dart';
+part 'period_picker.dart';
 part 'classic_insights.dart';
 part 'bills.dart';
 part 'service_catalog.dart';
@@ -92,11 +120,15 @@ part 'merchant_editor.dart';
 part 'classic_templates.dart';
 part 'classic_date_input.dart';
 part 'classic_summary.dart';
+part 'budget_detail.dart';
+part 'balance_trail.dart';
 part 'classic_wallet.dart';
 part 'seal.dart';
 part 'account_marks.dart';
 part 'account_editor.dart';
+part 'choice_fold.dart';
 part 'mark_picker.dart';
+part 'artwork.dart';
 part 'brand_cache.dart';
 part 'classic_face.dart';
 part 'recovery.dart';
@@ -122,17 +154,35 @@ part 'return_route.dart';
 part 'classic_search.dart';
 part 'assistant.dart';
 part 'assistant_setup.dart';
+part 'chat_approval.dart';
+part 'chat_card.dart';
+part 'chat_execution.dart';
+part 'chat_markdown.dart';
 part 'connections.dart';
+part 'updates.dart';
+part 'update_sheet.dart';
 part 'classic_assistant.dart';
 part 'classic_connections.dart';
+part 'settings_row.dart';
 part 'classic_metrics.dart';
-part 'weather.dart';
-part 'atmosphere.dart';
 
 // The APK identity and this switch share one Flutter build argument.
 // The early planG prototype remains available to deterministic tests only.
 const _studioBuild = bool.fromEnvironment('LEDGER_G');
 const device = MethodChannel('dev.sierror.ledger/device');
+Library _deviceLibrary(String path) => Library.onDevice(
+  Directory(path),
+  vault: BackupVault((seal, scope, bytes) async {
+    final result = await device.invokeMethod<Uint8List>('backupFrame', {
+      'seal': seal,
+      'scope': scope,
+      'data': bytes,
+    });
+    if (result == null) throw const FormatException('无法读写加密备份');
+    return result;
+  }),
+);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
@@ -145,7 +195,7 @@ Future<void> main() async {
   });
   try {
     final path = await device.invokeMethod<String>('directory');
-    final lib = Library.onDevice(Directory(path!));
+    final lib = _deviceLibrary(path!);
     await lib.open();
     runApp(Ledger(library: lib));
   } catch (_) {
@@ -197,7 +247,7 @@ extension Appearance on BuildContext {
   Color get secondary => studio
       ? (dark ? const Color(0xffa9b5c7) : const Color(0xff59677a))
       : classic
-      ? (dark ? const Color(0xffacabb1) : const Color(0xff696970))
+      ? (dark ? const Color(0xffbcbcc4) : const Color(0xff696970))
       : dark
       ? nightFaint
       : faint;
@@ -230,6 +280,9 @@ TextStyle type(
   double spacing = 0,
   double height = 1.18,
 }) => TextStyle(
+  // Canvas text does not inherit DefaultTextStyle. Give the screenshot
+  // harness the same local typeface as the widgets instead of test blocks.
+  fontFamily: const bool.hasEnvironment('LEDGER_REVIEW_FONT') ? 'Roboto' : null,
   fontSize: size,
   color: color,
   letterSpacing: spacing,
@@ -240,8 +293,7 @@ TextStyle type(
 const strong = FontWeight.w700;
 const semibold = FontWeight.w600;
 
-// Historical pool and split-dock benchmarks opt in explicitly. Product
-// builds always use the unified navigation and zoomable calendar.
+// Split navigation remains available for reference tests only.
 bool _referenceSurface = false;
 @visibleForTesting
 void useReferenceSurface(bool enabled) {
@@ -253,11 +305,13 @@ void useReferenceSurface(bool enabled) {
 
 class Ledger extends StatefulWidget {
   const Ledger({
+    this.transport,
     this.library,
     this.planG = false,
     this.studio = _studioBuild,
     super.key,
   });
+  final SendJson? transport;
   final bool studio;
   final bool planG;
   final Library? library;
@@ -266,6 +320,10 @@ class Ledger extends StatefulWidget {
 }
 
 class _LedgerState extends State<Ledger> {
+  late String language = widget.library?.preferences['language'] == 'en'
+      ? 'en'
+      : 'zh';
+  void chooseLocale(String code) => setState(() => language = code);
   late ThemeMode mode = ThemeMode.values.firstWhere(
     (m) => m.name == widget.library?.preferences['theme'],
     orElse: () => ThemeMode.system,
@@ -298,7 +356,31 @@ class _LedgerState extends State<Ledger> {
         }, () async => await device.invokeMethod<bool>('iconWifi') ?? false);
       }
       device.setMethodCallHandler((call) async {
-        if (call.method == 'iconWifiChanged') {
+        if (call.method == 'speechProgress') {
+          home.currentState?.speechProgress.value = call.arguments as String?;
+        } else if (call.method == 'updateProgress') {
+          final value = call.arguments;
+          if (value is num && value.isFinite) {
+            home.currentState?.updateProgress.value = value
+                .clamp(0, 1)
+                .toDouble();
+          }
+        } else if (call.method == 'speechInstallProgress') {
+          final value = call.arguments;
+          if (value is num && value.isFinite) {
+            home.currentState?.speechPackProgress.value = value
+                .clamp(0, 1)
+                .toDouble();
+          }
+        } else if (call.method == 'speechLevel') {
+          home.currentState?.heldVoice?.level(
+            (call.arguments as num).toDouble(),
+          );
+        } else if (call.method == 'speechAccess') {
+          home.currentState?.notice(
+            call.arguments == true ? '已开启，重新按住说话' : '未开启麦克风',
+          );
+        } else if (call.method == 'iconWifiChanged') {
           brands?.wifiChanged(call.arguments == true);
         } else if (call.method == 'paymentAvailable') {
           unawaited(home.currentState?.refreshPayments());
@@ -373,13 +455,17 @@ class _LedgerState extends State<Ledger> {
             ),
     ),
     debugShowCheckedModeBanner: false,
-    locale: const Locale('zh', 'CN'),
-    supportedLocales: const [Locale('zh', 'CN')],
+    locale: ledgerLocales.firstWhere(
+      (v) => v.languageCode == language,
+      orElse: () => ledgerLocales.first,
+    ),
+    supportedLocales: ledgerLocales,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: theme(Brightness.light),
     darkTheme: theme(Brightness.dark),
     themeMode: mode,
     home: Overview(
+      transport: widget.transport,
       key: home,
       brands: brands,
       classic: classic,
@@ -440,7 +526,8 @@ class Amount extends StatelessWidget {
               ? [const TextSpan(text: '••••')]
               : [
                   TextSpan(
-                    text: '$sign${symbolOf(unit)}',
+                    text:
+                        '${sign.isEmpty && fen < 0 ? '−' : sign}${symbolOf(unit)}',
                     style: TextStyle(fontSize: size * .56, letterSpacing: -.55),
                   ),
                   TextSpan(text: ' ${a.first}'),
@@ -488,17 +575,12 @@ class ActionIcon extends StatelessWidget {
   final String? spokenLabel;
   final bool raised;
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: spokenLabel ?? label,
-    child: GestureDetector(
-      onTap: tap,
-      onLongPress: hold,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox.square(
-        dimension: extent,
-        child: Center(
-          child: CustomPaint(
+  Widget build(BuildContext context) {
+    final glass = raised && _ControlStyle.of(context)?.glass == true;
+    final mark = glyph ?? Icon(icon, size: size, color: fg ?? context.text);
+    final face = glass
+        ? SizedBox.square(dimension: 46, child: Center(child: mark))
+        : CustomPaint(
             painter: raised
                 ? const _PaperShadows(
                     23,
@@ -529,13 +611,28 @@ class ActionIcon extends StatelessWidget {
                         ),
                       ),
               ),
-              child: glyph ?? Icon(icon, size: size, color: fg ?? context.text),
+              child: mark,
             ),
-          ),
+          );
+    return Semantics(
+      label: spokenLabel ?? label,
+      button: true,
+      child: GestureDetector(
+        onTap: tap,
+        onLongPress: hold,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox.square(
+          dimension: extent,
+          child: raised
+              ? _ButtonMotion(
+                  glass: glass,
+                  child: Center(child: face),
+                )
+              : Center(child: face),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 Widget fitText(

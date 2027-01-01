@@ -119,6 +119,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byIcon(Icons.settings_outlined));
     await t.pumpAndSettle();
+    await t.ensureVisible(key('phone-agent'));
+    await t.pumpAndSettle();
     await t.tap(key('phone-agent'));
     await t.pumpAndSettle();
   }

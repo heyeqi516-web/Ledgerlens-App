@@ -69,22 +69,72 @@ class ClassicStatement {
     before,
     posted: true,
   );
-  late final BudgetStatus budget = book.postedBudget(
-    weekly: period == Period.week,
-    anchor: span.contains(0) ? 0 : span.start,
+  late final BudgetStatus budget = stats.indexedBudget(
+    book,
+    period == Period.week ? BudgetCycle.week : BudgetCycle.month,
+    anchor: anchor,
   );
+  // The statement includes expenses excluded from budgeting. Comparing only
+  // endpoint sums also misses offsetting exclusions and refunds mid-period.
+  late final int? traceBudget = _traceBudget();
+  int? _traceBudget() {
+    if (incoming || (period != Period.month && period != Period.week)) {
+      return null;
+    }
+    if (!budget.enabled ||
+        budget.span != span ||
+        !stats.coverage(span, flow: Flow.expense).exact ||
+        rows.any((e) => e.excludeBudget)) {
+      return null;
+    }
+    return budget.limit;
+  }
+
+  // A single rule across bars denotes today's *monthly* limit for comparison,
+  // not separate historical budgets. Each bar must be a full natural month.
+  late final int? barsBudget = _barsBudget();
+  int? _barsBudget() {
+    if (incoming ||
+        book.budget <= 0 ||
+        (period != Period.month && period != Period.year) ||
+        bins.isEmpty ||
+        bins.any(
+          (b) => b.range != Period.month.at(b.range.start) || b.paid < 0,
+        )) {
+      return null;
+    }
+    final limit = book.inBase(book.budget);
+    final range = DaySpan(bins.first.range.start, bins.last.range.end);
+    if (limit <= 0 ||
+        !stats.coverage(range, flow: Flow.expense).exact ||
+        stats.rows(range, flow: Flow.expense).any((e) => e.excludeBudget)) {
+      return null;
+    }
+    // The hatched stack includes upcoming charges too.
+    if (range.end >= 0) {
+      for (final plan in book.plans.values) {
+        if (plan.intent == Flow.expense &&
+            !plan.paused &&
+            (plan.excludeBudget || book.convert(plan.raw, plan.unit) == null) &&
+            book
+                .occurrences(plan, math.max(0, range.start), range.end)
+                .isNotEmpty) {
+          return null;
+        }
+      }
+    }
+    return limit;
+  }
+
   late final Map<String, int> capSpending = book.allocations(
     budget.span,
     posted: true,
   );
-  late final List<ProjectedBill> fixed = _fixed();
-  bool get missingPrices => fixed.any((p) => !p.priced);
-  late final int annual = book.costOf(fixed.annualInputs, target: book.base);
-  late final int monthly = book.costOf(
-    fixed.annualInputs,
-    divisor: 12,
-    target: book.base,
-  );
+  late final _FixedCosts _projection = _FixedCosts.forBook(book);
+  List<ProjectedBill> get fixed => _projection.items;
+  bool get missingPrices => _projection.missingPrices;
+  int get annual => _projection.annual;
+  int get monthly => _projection.monthly;
   bool get regularMonth => span == Period.month.at(span.start);
   int get anchor => span.contains(0) ? 0 : span.start;
 
@@ -101,8 +151,7 @@ class ClassicStatement {
 
   int _covered() {
     // Do not charge a new book for the empty days before its first entry.
-    final oldest = stats.source.reversed.where((e) => e.counts).firstOrNull;
-    final first = math.max(span.start, oldest?.day ?? span.start);
+    final first = math.max(span.start, stats.firstPostingDay ?? span.start);
     final last = math.min(0, span.end);
     return math.max(1, last - first + 1);
   }
@@ -122,8 +171,23 @@ class ClassicStatement {
     return span.label;
   }
 
-  String get comparisonName =>
-      '上$noun${span.contains(0) && span.end > 0 ? '同期' : ''}';
+  String get comparisonName => comparisonLabel();
+
+  String comparisonLabel({bool focused = false, bool custom = false}) {
+    final part = focused || span.contains(0) && span.end > 0;
+    if (custom || period == null) {
+      if (span.length == 1) return '前一天';
+      if (part) return '上一段同期';
+      return '前${previous?.length ?? span.length}天';
+    }
+    final name = switch (period) {
+      Period.week => '上周',
+      Period.year => '去年',
+      Period.month when regularMonth => '上月',
+      _ => '上期',
+    };
+    return part ? '$name同期' : name;
+  }
 
   String get headline {
     if (period == Period.month && regularMonth || period == Period.year) {
@@ -208,32 +272,60 @@ class ClassicStatement {
         ),
     ];
   }
+}
 
-  static final _annualCache =
-      Expando<({int revision, DateTime epoch, List<ProjectedBill> items})>();
+/// Both surfaces forecast the same twelve complete months. Count a plan only
+/// when it contributes a scheduled charge inside the forecast window.
+class _FixedCosts {
+  _FixedCosts._(this.book);
+  final LedgerBook book;
+  late final List<ProjectedBill> items = _collect();
+  late final bool missingPrices = items.any((p) => !p.priced);
+  late final int annual = book.costOf(items.annualInputs, target: book.base);
+  late final int monthly = book.costOf(
+    items.annualInputs,
+    divisor: 12,
+    target: book.base,
+  );
 
-  List<ProjectedBill> _fixed() {
-    final old = _annualCache[book];
+  static final _cache =
+      Expando<({int revision, DateTime epoch, _FixedCosts value})>();
+  factory _FixedCosts.forBook(LedgerBook book) {
+    final old = _cache[book];
     if (old != null && old.revision == book.revision && old.epoch == today) {
-      return old.items;
+      return old.value;
     }
+    final result = _FixedCosts._(book);
+    _cache[book] = (revision: book.revision, epoch: today, value: result);
+    return result;
+  }
+
+  final int _from = dayOffset(DateTime(today.year, today.month + 1));
+  final int _end = math.min(
+    lastDay,
+    dayOffset(DateTime(today.year + 1, today.month + 1)) - 1,
+  );
+
+  Iterable<Entry> charges(Entry plan) {
+    if (plan.paused || plan.transfer || plan.repeat == Repeat.once) {
+      return const <Entry>[];
+    }
+    return book.occurrences(plan, _from, _end);
+  }
+
+  List<ProjectedBill> _collect() {
     final active = <ProjectedBill>[];
-    // Compare complete months. A subscription that was just paid would
-    // otherwise have only eleven debits left in a rolling 365-day window.
-    final from = dayOffset(DateTime(today.year, today.month + 1));
-    final end = math.min(
-      lastDay,
-      dayOffset(DateTime(today.year + 1, today.month + 1)) - 1,
-    );
-    if (from > end) return active;
     for (final p in book.plans.values) {
-      if (p.paused || p.intent != Flow.expense || p.repeat == Repeat.once) {
+      if (p.paused ||
+          p.intent != Flow.expense ||
+          p.repeat == Repeat.once ||
+          p.settlementId != null) {
         continue;
       }
       final due = book.nextDue(p);
       if (due == null) continue;
       var fallback = 0, nativeYear = 0;
-      for (final e in book.occurrences(p, from, end)) {
+      for (final e in charges(p)) {
         fallback += e.fen;
         nativeYear += e.raw;
       }
@@ -248,9 +340,7 @@ class ClassicStatement {
       }
     }
     active.sort((a, b) => b.annual.compareTo(a.annual));
-    final items = List<ProjectedBill>.unmodifiable(active);
-    _annualCache[book] = (revision: book.revision, epoch: today, items: items);
-    return items;
+    return List<ProjectedBill>.unmodifiable(active);
   }
 }
 
@@ -268,7 +358,7 @@ class _StatementPage extends StatefulWidget {
 class _StatementPageState extends State<_StatementPage> {
   _OverviewState get host => widget.owner;
   LedgerBook get book => host.book;
-  _ReportSelection get window => host.window;
+  _ReportSelection get window => host._visibleReport;
   bool get hidden => host.hidden;
   bool get still => host.reduce;
   bool get night => context.dark;
@@ -276,6 +366,8 @@ class _StatementPageState extends State<_StatementPage> {
   Color get green => night ? const Color(0xff55c58e) : const Color(0xff47af78);
   Color get good => night ? const Color(0xff56cc96) : const Color(0xff147849);
   Color get orange => night ? const Color(0xffff985b) : const Color(0xffba480c);
+  Color get budgetInk =>
+      night ? const Color(0xffffaa58) : const Color(0xffc05200);
   Color get quiet => context.secondary;
   Color get outline => context.text.withValues(alpha: night ? .092 : .06);
   String money(int n) => hidden ? '••••' : cash(n, book.base);
@@ -299,6 +391,7 @@ class _StatementPageState extends State<_StatementPage> {
 
   @override
   void dispose() {
+    _compareMix.dispose();
     _sheetRevision.dispose();
     super.dispose();
   }
@@ -426,7 +519,7 @@ class _StatementPageState extends State<_StatementPage> {
   );
   Widget more(String caption, VoidCallback open, {String? key}) => action(
     Container(
-      height: 46,
+      height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       alignment: Alignment.center,
       decoration: BoxDecoration(
@@ -449,9 +542,9 @@ class _StatementPageState extends State<_StatementPage> {
   @override
   Widget build(BuildContext context) {
     final r = report;
-    final top = night ? const Color(0xff231f37) : const Color(0xffe4e2f6);
+    final top = night ? const Color(0xff15273f) : const Color(0xffdceeff);
     final body = night ? const Color(0xff0c0c0e) : const Color(0xfff2f2f6);
-    final ideas = hidden ? const <ClassicInsight>[] : host._ideas.items;
+    final ideas = host.visibleIdeas;
     final seeking = _revealAdvice[host] == true;
     if (seeking) {
       _revealAdvice[host] = null;
@@ -460,21 +553,14 @@ class _StatementPageState extends State<_StatementPage> {
     if (host.studio) return studioReport(ideas, seeking);
     final layout = <Widget Function()>[
       header,
-      summary,
-      if (!window.custom && !r.incoming && r.period == Period.month)
-        monthlyBudget,
-      trend,
-      breakdown,
+      () => _ReportFocus(this, r, hidden, window.custom),
+      () => Column(children: [trend(), breakdown()]),
       if (r.units.length > 1 ||
           r.units.any((e) => e.code != book.base || e.notQuoted > 0))
         currenciesCard,
       if (r.transfers.isNotEmpty) transfers,
       if (!r.incoming && r.fixed.isNotEmpty) fixed,
-      if (ideas.isNotEmpty) ...[
-        _adviceTitle,
-        for (final idea in ideas) () => _adviceCard(idea),
-        _adviceFooter,
-      ],
+      ..._adviceSections(ideas),
     ];
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -505,6 +591,110 @@ class _StatementPageState extends State<_StatementPage> {
     );
   }
 
+  Future<void> reportInfo() => host.panel<void>(
+    context.english ? 'About this report' : '报告说明',
+    (ctx) {
+      final r = report;
+      final en = ctx.english;
+      final prices = r.stats.coverage(r.span);
+      final pending =
+          hidden || r.incoming || !r.span.contains(0) || r.period == Period.year
+          ? 0
+          : book.scheduledExpense(0, r.span.end, target: book.base);
+      final bars = !hidden && !window.custom ? r.barsBudget : null;
+      final chart = !hidden && !window.custom ? r.traceBudget : null;
+      Widget section(IconData icon, String title, String body) => Padding(
+        padding: const EdgeInsets.only(bottom: 19),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: ctx.link, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: type(15, weight: strong)),
+                  const SizedBox(height: 4),
+                  Text(
+                    body,
+                    style: type(14, color: ctx.secondary, height: 1.45),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          section(
+            Icons.receipt_long_outlined,
+            en ? 'Totals' : '收支',
+            en
+                ? 'Refunds reduce spending. Transfers and repayments are excluded.'
+                : '退款冲减支出，转账与还款不计入收支',
+          ),
+          if (!hidden && r.rows.isNotEmpty && prices.missing == 0)
+            section(
+              Icons.show_chart_rounded,
+              en ? 'Timeline' : '趋势',
+              en
+                  ? 'Tap or drag to inspect a date. Change compares the elapsed period with the previous one.'
+                  : '点按或拖动曲线查看明细。差额按上期相同进度比较',
+            ),
+          if (!hidden &&
+              !r.incoming &&
+              !window.custom &&
+              (bars != null ||
+                  chart != null ||
+                  (r.period != Period.year && r.budget.enabled)))
+            section(
+              Icons.horizontal_rule_rounded,
+              en ? 'Budget' : '预算线',
+              [
+                if (chart != null)
+                  en
+                      ? 'Limit on the timeline ${money(chart)}'
+                      : '累计图 · ${r.period == Period.week ? '周' : '月'}预算 ${money(chart)}',
+                if (bars != null)
+                  en
+                      ? 'Bars use the current monthly limit of ${money(bars)}.'
+                      : '柱状图 · 按当前月预算 ${money(bars)} 对照',
+                en
+                    ? 'The orange line is shown only when spending and budget cover the same items and dates.'
+                    : '橙色虚线只在周期和计入范围一致、汇率齐全时显示',
+              ].join('\n'),
+            ),
+          if (!hidden && pending > 0 && prices.missing == 0)
+            section(
+              Icons.event_repeat_rounded,
+              en ? 'Forecast' : '预计支出',
+              en
+                  ? 'Pending ${money(pending)} · Total ${money(pending + r.paid)}'
+                  : '待扣 ${money(pending)} · 预计共 ${money(pending + r.paid)}',
+            ),
+          if (!hidden && (prices.missing > 0 || prices.estimated > 0))
+            section(
+              Icons.currency_exchange_rounded,
+              en ? 'Exchange rates' : '折算',
+              [
+                if (prices.missing > 0)
+                  en
+                      ? '${prices.missing} unpriced entries excluded.'
+                      : '${prices.missing} 笔未折合，合计只含已折合记录',
+                if (prices.estimated > 0)
+                  en
+                      ? 'Missing historical rates use current estimates.'
+                      : '部分旧账无历史汇率，按当前汇率估算',
+              ].join('\n'),
+            ),
+        ],
+      );
+    },
+  );
+
   Widget header() {
     final r = report;
     final periods = [Period.week, Period.month, Period.year];
@@ -518,9 +708,30 @@ class _StatementPageState extends State<_StatementPage> {
           Row(
             children: [
               const SizedBox(width: 7),
-              Expanded(child: text('报告', 34, weight: FontWeight.w800)),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: text(
+                        context.uiLabel('报告'),
+                        34,
+                        weight: FontWeight.w800,
+                      ),
+                    ),
+                    ActionIcon(
+                      Icons.info_outline_rounded,
+                      context.english ? 'About this report' : '报告说明',
+                      reportInfo,
+                      key: const Key('report-info'),
+                      fg: quiet,
+                      size: 19,
+                      extent: 44,
+                    ),
+                  ],
+                ),
+              ),
               _StatementChoice(
-                ['自选', '周', '月', '年'],
+                const ['自选', '周', '月', '年'],
                 custom ? 0 : periods.indexOf(r.period ?? Period.quarter) + 1,
                 (i) {
                   if (i != 0) {
@@ -599,7 +810,14 @@ class _StatementPageState extends State<_StatementPage> {
                                 child: KeyedSubtree(
                                   key: ValueKey(r.label),
                                   child: text(
-                                    r.label,
+                                    !context.english
+                                        ? r.label
+                                        : r.period == Period.year
+                                        ? '${r.start.year}'
+                                        : r.period == Period.month &&
+                                              r.regularMonth
+                                        ? context.monthTitle(r.start)
+                                        : '${MaterialLocalizations.of(context).formatShortMonthDay(r.start)} – ${MaterialLocalizations.of(context).formatShortMonthDay(r.end)}',
                                     r.label.length > 14 ? 13 : 17.5,
                                     weight: strong,
                                     middle: true,
@@ -682,8 +900,9 @@ class _StatementPageState extends State<_StatementPage> {
                 Flexible(
                   child: ValueListenableBuilder<int>(
                     valueListenable: _sheetRevision,
-                    builder: (ctx, _, _) =>
-                        mounted ? build(ctx) : const SizedBox.shrink(),
+                    builder: (ctx, _, _) => mounted
+                        ? host.watchPrivacy(build)
+                        : const SizedBox.shrink(),
                   ),
                 ),
               ],
@@ -692,44 +911,51 @@ class _StatementPageState extends State<_StatementPage> {
         ),
       );
 
-  Widget sheetHead(String title, int value, {int? count, int missing = 0}) =>
-      Padding(
-        padding: const EdgeInsets.fromLTRB(22, 2, 22, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget sheetHead(
+    String title,
+    int value, {
+    int? count,
+    int missing = 0,
+    bool change = false,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(22, 2, 22, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(flex: 3, child: text(title, 18, weight: strong)),
-                const SizedBox(width: 10),
-                Flexible(
-                  flex: 2,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: text(
-                      !hidden && missing > 0 && count == missing
-                          ? '未折算'
-                          : money(value),
-                      15.5,
-                      weight: semibold,
-                      end: true,
-                    ),
-                  ),
+            Expanded(flex: 3, child: text(title, 18, weight: strong)),
+            const SizedBox(width: 10),
+            Flexible(
+              flex: 2,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: text(
+                  !hidden && change
+                      ? '差额 ${value > 0 ? '+' : ''}${money(value)}'
+                      : !hidden && missing > 0 && count == missing
+                      ? '未折算'
+                      : money(value),
+                  15.5,
+                  weight: semibold,
+                  end: true,
                 ),
-              ],
-            ),
-            if (count != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                missing > 0 && !hidden
-                    ? '$count 笔 · $missing 笔缺少报价，未计入折合'
-                    : '$count 笔',
-                style: type(13, color: quiet),
               ),
-            ],
+            ),
           ],
         ),
-      );
+        if (count != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            missing > 0 && !hidden
+                ? '$count 笔 · $missing 笔缺少报价，未计入折合'
+                : '$count 笔',
+            style: type(13, color: quiet),
+          ),
+        ],
+      ],
+    ),
+  );
 
   Future<void> detailSheet(
     String label,
@@ -772,13 +998,13 @@ class _StatementPageState extends State<_StatementPage> {
   }) {
     ClassicStatement selection() => source?.call() ?? report;
     final flow = group.rows.first.flow;
-    return detailSheet(
-      '${group.label} · ${selection().label}',
-      () => host.stats
-          .rows(selection().span, flow: flow)
+    return detailSheet('${group.label} · ${selection().label}', () {
+      final selected = selection();
+      return selected.stats
+          .rows(selected.span, flow: flow)
           .where((e) => (merchant ? e.title : book.rootLabel(e)) == group.label)
-          .toList(),
-    );
+          .toList();
+    });
   }
 
   String percent(int n, int total) {
@@ -789,13 +1015,14 @@ class _StatementPageState extends State<_StatementPage> {
 
   Future<void> ranks({
     bool merchants = false,
+    bool budget = false,
     Flow? direction,
     ClassicStatement Function()? source,
   }) async {
     await sheet<void>((ctx) {
       final r = source?.call() ?? report;
       final flow = direction ?? r.flow;
-      final rows = host.stats.rows(r.span, flow: flow);
+      final rows = r.stats.rows(r.span, flow: flow);
       final groups = merchants
           ? r.shops
           : book.groupSpending(rows, book.rootLabel, posted: true);
@@ -809,6 +1036,17 @@ class _StatementPageState extends State<_StatementPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           sheetHead('${r.label} · $title', total),
+          if (merchants || budget && !hidden)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+              child: text(
+                merchants
+                    ? '未选商户的${r.direction}按名称汇总'
+                    : '预算 ${money(r.budget.limit)} · 仅含计入预算的支出',
+                12.5,
+                color: quiet,
+              ),
+            ),
           Flexible(
             child: groups.isEmpty
                 ? host.emptyMessage('没有记录')
@@ -821,7 +1059,7 @@ class _StatementPageState extends State<_StatementPage> {
                       groups.first.sum,
                       i,
                       merchants: merchants,
-                      base: total,
+                      base: groups.last.sum < 0 ? 0 : total,
                       source: source,
                     ),
                   ),
@@ -871,8 +1109,9 @@ class _StatementPageState extends State<_StatementPage> {
   }) => Expanded(
     child: action(
       SizedBox(
-        height: 42,
+        height: 48,
         child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
@@ -898,14 +1137,31 @@ class _StatementPageState extends State<_StatementPage> {
     ),
   );
 
-  Widget summary() {
+  Widget summary(
+    StatementSample? point, {
+    required bool focused,
+    required bool delta,
+    Widget? graph,
+    Widget? selector,
+  }) {
     final r = report;
-    final delta = r.difference.value;
-    final prices = r.stats.coverage(r.span);
-    final primary = r.stats.coverage(r.span, flow: r.flow);
+    final total = point?.total ?? r.total;
+    final difference = point?.delta ?? r.difference.value;
+    final headline = focused
+        ? '${shortDate(dateAt(point!.current.end))} · 累计${r.direction}'
+        : context.english
+        ? context.uiLabel(r.direction)
+        : r.headline;
+    final scope = focused ? point!.current : r.span;
+    ClassicStatement selection() => focused
+        ? ClassicStatement(book, host.stats, scope, flow: r.flow)
+        : report;
+    final selected = focused ? selection() : r;
+    final prices = r.stats.coverage(scope);
+    final primary = r.stats.coverage(scope, flow: r.flow);
     final unavailable = !hidden && r.total == 0 && primary.missing > 0;
     final secondary = r.stats.coverage(
-      r.span,
+      scope,
       flow: r.incoming ? Flow.expense : Flow.income,
     );
     String quoted(PriceCoverage c, int n) =>
@@ -917,192 +1173,211 @@ class _StatementPageState extends State<_StatementPage> {
         !hidden &&
         prices.missing == 0 &&
         !priorMissing &&
-        r.prior > 0 &&
-        delta != 0;
-    final changeLabel = compared ? cash(delta.abs(), book.base) : '';
-    final pending =
-        (!r.incoming && r.period != Period.year && r.span.contains(0))
-        ? book.scheduledExpense(0, r.span.end, target: book.base)
-        : 0;
-    final tone = (delta > 0) == r.incoming ? good : orange;
+        (r.prior > 0 || selector != null);
+    final changeLabel = cash(difference.abs(), book.base);
+    final periodName = r.comparisonLabel(
+      focused: focused,
+      custom: window.custom,
+    );
+    final comparison = difference == 0
+        ? '与$periodName持平'
+        : '比$periodName${difference > 0 ? '多' : '少'} $changeLabel';
+    final tone = difference == 0
+        ? quiet
+        : (difference > 0) == r.incoming
+        ? good
+        : orange;
     final spoken = [
-      r.headline,
+      headline,
       hidden
           ? '金额已隐藏'
           : unavailable
           ? '待折合'
-          : money(r.total),
-      if (compared) '比${r.comparisonName}${delta > 0 ? '多' : '少'} $changeLabel',
+          : money(total),
+      if (compared) comparison,
     ].join('，');
     final second = r.incoming ? '支出' : '收入';
     return paper(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            container: true,
-            excludeSemantics: true,
-            label: spoken,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: compared ? 24 : 20,
-                  child: Row(
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  label: spoken,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(child: text(r.headline, 14, color: quiet)),
-                      if (compared)
-                        Flexible(
-                          flex: 2,
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: action(
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tone.withValues(
-                                    alpha: night ? .16 : .095,
-                                  ),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        delta < 0
-                                            ? Icons.trending_down_rounded
-                                            : Icons.trending_up_rounded,
-                                        color: tone,
-                                        size: 15,
-                                      ),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        '$changeLabel  较${r.comparisonName}',
-                                        style: type(
-                                          12.5,
-                                          color: tone,
-                                          weight: strong,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              null,
-                              key: 'classic-compare',
-                            ),
-                          ),
+                      SizedBox(
+                        height: 21,
+                        child: text(
+                          delta ? '较$periodName' : headline,
+                          14,
+                          color: quiet,
                         ),
+                      ),
+                      SizedBox(
+                        key: const Key('classic-total'),
+                        height: 47,
+                        child: focused || delta
+                            ? Amount(
+                                delta ? difference : total,
+                                sign: delta && difference > 0 ? '+' : '',
+                                unit: book.base,
+                                size: 37,
+                                align: Alignment.centerLeft,
+                              )
+                            : _periodAmount(r, unavailable),
+                      ),
                     ],
                   ),
                 ),
-                action(
-                  SizedBox(height: 45, child: _periodAmount(r, unavailable)),
-                  null,
-                  key: 'classic-total',
-                ),
-              ],
-            ),
-          ),
-          if (!hidden && prices.missing > 0)
-            Text(
-              '${prices.missing} 笔未折合，合计只含已折合记录',
-              style: type(12.5, color: orange, height: 1.45),
-            ),
-          if (!hidden && prices.estimated > 0)
-            Text(
-              '部分旧账无历史汇率，按当前汇率估算',
-              style: type(12.5, color: quiet, height: 1.45),
-            ),
-          if (pending > 0 && !hidden && prices.missing == 0) ...[
-            const SizedBox(height: 3),
-            SizedBox(
-              height: 18,
-              child: text(
-                '还有 ${money(pending)} 周期账单要扣，预计共 ${money(pending + r.paid)}',
-                12.5,
-                color: quiet,
               ),
+              if (selector != null) ...[const SizedBox(width: 6), selector],
+            ],
+          ),
+          if (compared || selector != null)
+            LayoutBuilder(
+              key: const Key('classic-compare'),
+              builder: (ctx, box) {
+                final font = MediaQuery.textScalerOf(ctx).scale(12.5);
+                final height = math.max(21.0, font * 1.38);
+                final stacked = box.maxWidth < font * 22;
+                final prior = money(point?.previous ?? r.prior);
+                final short = periodName.endsWith('同期') ? '同期' : periodName;
+                final legend = SizedBox(
+                  height: height,
+                  child: Row(
+                    children: [
+                      if (!delta) ...[
+                        const SizedBox(width: 3),
+                        CustomPaint(
+                          size: const Size(19, 1),
+                          painter: _StatementRule(quiet),
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      Expanded(
+                        child: Semantics(
+                          excludeSemantics: !delta,
+                          label: !delta ? '$periodName $prior' : null,
+                          child: text(
+                            delta
+                                ? '累计${r.direction} ${money(total)}'
+                                : compared
+                                ? '$short $prior'
+                                : '$periodName $prior',
+                            12.5,
+                            color: quiet,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+                if (!compared) return legend;
+                // Keep the graph stationary when a drag crosses zero or the
+                // reader toggles between the total and its difference.
+                final change = ExcludeSemantics(
+                  excluding: !delta,
+                  child: SizedBox(
+                    height: height,
+                    child: text(
+                      delta ? '$periodName $prior' : comparison,
+                      13,
+                      color: delta ? quiet : tone,
+                      weight: delta ? FontWeight.w500 : semibold,
+                      end: !stacked,
+                    ),
+                  ),
+                );
+                if (stacked) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: delta ? [legend, change] : [change, legend],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(flex: delta ? 5 : 4, child: legend),
+                    const SizedBox(width: 6),
+                    Expanded(flex: delta ? 5 : 6, child: change),
+                  ],
+                );
+              },
             ),
-          ],
+          ?graph,
+          if (!hidden && (prices.missing > 0 || prices.estimated > 0))
+            action(
+              SizedBox(
+                height: 44,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: text(
+                        [
+                          if (prices.missing > 0) '${prices.missing} 笔未折合',
+                          if (prices.estimated > 0) '${prices.estimated} 笔估算',
+                        ].join(' · '),
+                        13,
+                        color: prices.missing > 0 ? orange : quiet,
+                      ),
+                    ),
+                    next(),
+                  ],
+                ),
+              ),
+              reportInfo,
+              key: 'report-price-info',
+            ),
           const SizedBox(height: 12),
           Row(
             children: [
               mini(
-                second,
-                quoted(secondary, r.incoming ? r.paid : r.received),
-                () => ranks(direction: r.incoming ? Flow.expense : Flow.income),
+                context.uiLabel(second),
+                quoted(
+                  secondary,
+                  selected.incoming ? selected.paid : selected.received,
+                ),
+                () => ranks(
+                  direction: r.incoming ? Flow.expense : Flow.income,
+                  source: selection,
+                ),
                 chevron: true,
                 color: r.incoming ? context.text : good,
                 key: 'classic-counter-flow',
               ),
               const SizedBox(width: 10),
               mini(
-                '结余',
-                quoted(prices, r.net),
+                context.uiLabel('结余'),
+                quoted(prices, selected.net),
                 () => detailSheet(
-                  '${r.label} · 结余',
-                  () => host.stats.rows(report.span),
+                  '${selected.label} · 结余',
+                  () => host.stats.rows(scope),
                   net: true,
                 ),
-                color: !hidden && prices.missing == 0 && r.net < 0
+                color: !hidden && prices.missing == 0 && selected.net < 0
                     ? orange
                     : null,
               ),
               const SizedBox(width: 10),
               mini(
-                '日均${r.direction}',
-                quoted(primary, r.daily),
+                context.uiLabel('日均${r.direction}'),
+                quoted(primary, selected.daily),
                 () => detailSheet(
-                  '${r.label} · ${r.direction}',
-                  () => report.rows,
+                  '${selected.label} · ${r.direction}',
+                  () => selection().rows,
                 ),
               ),
             ],
           ),
-          if (!window.custom && r.period == Period.week && !r.incoming) ...[
-            const SizedBox(height: 12),
-            rule(),
-            if (!r.budget.enabled)
-              action(
-                SizedBox(
-                  height: 50,
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.track_changes_rounded,
-                        color: purple,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 9),
-                      Expanded(child: text('设一个每周预算', 14.5, weight: semibold)),
-                      next(),
-                    ],
-                  ),
-                ),
-                () => setBudget(weekly: true),
-                key: 'classic-budget',
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(top: 14, bottom: 14),
-                child: budgetProgress(weekly: true),
-              ),
-          ],
         ],
       ),
       key: 'classic-summary',
-      pad: EdgeInsets.fromLTRB(
-        18,
-        16,
-        18,
-        r.period == Period.week && !r.incoming ? 0 : 15,
-      ),
+      pad: const EdgeInsets.fromLTRB(16, 14, 16, 10),
     );
   }
 
@@ -1173,19 +1448,8 @@ class _StatementPageState extends State<_StatementPage> {
     });
   }
 
-  Future<void> setBudget({required bool weekly}) async {
-    if (!weekly) {
-      await host.budget();
-      return;
-    }
-    final old = book.weekBudget;
-    final next = await host.budgetInput(
-      '每周预算',
-      initial: old > 0 ? old : null,
-      clear: old > 0,
-    );
-    if (mounted && next != null) host.mutate(() => book.weekBudget = next);
-  }
+  Future<void> setBudget({required bool weekly}) =>
+      host._classicBudget(weekly: weekly);
 
   Widget track(
     double progress,
@@ -1267,7 +1531,9 @@ class _StatementPageState extends State<_StatementPage> {
                     child: text(
                       hidden
                           ? '••••'
-                          : prices.describe(percent(b.spent, b.limit)),
+                          : prices.describe(
+                              percent(math.max(0, b.spent), b.limit),
+                            ),
                       16,
                       color: color,
                       weight: strong,
@@ -1310,6 +1576,15 @@ class _StatementPageState extends State<_StatementPage> {
               ],
             ),
           ),
+          if (isOffset)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: text(
+                '预算周期  ${shortDate(dateAt(b.span.start))} – ${shortDate(dateAt(b.span.end))}',
+                12,
+                color: quiet,
+              ),
+            ),
         ],
       ),
       () => setBudget(weekly: weekly),
@@ -1319,6 +1594,7 @@ class _StatementPageState extends State<_StatementPage> {
 
   Widget monthlyBudget() {
     final b = report.budget;
+    final quotes = host._capPrices(b.span);
     final caps = book.categories
         .where((c) => (book.caps[c.id] ?? 0) > 0)
         .toList();
@@ -1334,19 +1610,7 @@ class _StatementPageState extends State<_StatementPage> {
                 children: [
                   iconFrame(Icons.track_changes_rounded, purple),
                   const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        text('设一个每月预算', 15.5, weight: strong),
-                        const SizedBox(height: 5),
-                        Text(
-                          '设好后能看到还剩多少、每天能花多少',
-                          style: type(13, color: quiet, height: 1.4),
-                        ),
-                      ],
-                    ),
-                  ),
+                  Expanded(child: text('设置月预算', 15.5, weight: strong)),
                   next(),
                 ],
               ),
@@ -1357,7 +1621,7 @@ class _StatementPageState extends State<_StatementPage> {
           rule(),
           action(
             SizedBox(
-              height: 46,
+              height: 48,
               child: Row(
                 children: [
                   if (caps.isEmpty) ...[
@@ -1390,9 +1654,14 @@ class _StatementPageState extends State<_StatementPage> {
                     report.capSpending[c.id] ?? 0,
                     host,
                     summary: true,
+                    prices: quotes[c.id],
                   ),
                 ),
-                () => host.classicChangeCap(c, report.capSpending[c.id] ?? 0),
+                () => host.classicChangeCap(
+                  c,
+                  report.capSpending[c.id] ?? 0,
+                  quotes[c.id],
+                ),
               ),
             const SizedBox(height: 9),
           ],
@@ -1413,21 +1682,7 @@ class _StatementPageState extends State<_StatementPage> {
     }
     final year = r.period == Period.year;
     final weekly = r.period == Period.week;
-    final transactions = host.stats.source;
-    int low = math.min(0, r.span.start), high = math.max(0, r.span.start);
-    for (final e in transactions.reversed) {
-      if (e.counts) {
-        low = math.min(low, e.day);
-        break;
-      }
-    }
-    for (final e in transactions) {
-      if (e.counts) {
-        high = math.max(high, e.day);
-        break;
-      }
-    }
-    final oldest = dateAt(low), latest = dateAt(high);
+    final oldest = dateAt(firstDay), latest = dateAt(lastDay);
     int calendarIndex(DateTime d) => d.year * 12 + d.month - 1;
     // A January payday can still belong to the statement that began in
     // December. Open the picker at the year containing that selected cell.
@@ -1436,10 +1691,16 @@ class _StatementPageState extends State<_StatementPage> {
       (ctx) => StatefulBuilder(
         builder: (ctx, update) {
           final months = calendarIndex(focus);
-          final earlier = weekly
+          final pageStart =
+              oldest.year + ((focus.year - oldest.year) ~/ 12) * 12;
+          final earlier = year
+              ? pageStart > oldest.year
+              : weekly
               ? months > calendarIndex(oldest)
               : focus.year > oldest.year;
-          final later = weekly
+          final later = year
+              ? pageStart + 12 <= latest.year
+              : weekly
               ? months < calendarIndex(latest)
               : focus.year < latest.year;
           void move(int delta) {
@@ -1448,14 +1709,22 @@ class _StatementPageState extends State<_StatementPage> {
             update(
               () => focus = weekly
                   ? DateTime(focus.year, focus.month + delta)
-                  : DateTime(focus.year + delta),
+                  : DateTime(focus.year + delta * (year ? 12 : 1)),
             );
           }
 
           final ranges = <DaySpan>[];
           if (year) {
-            for (int y = latest.year; y >= oldest.year; y--) {
-              ranges.add(Period.year.at(dayOffset(DateTime(y))));
+            for (
+              int y = pageStart;
+              y < pageStart + 12 && y <= latest.year;
+              y++
+            ) {
+              ranges.add(
+                Period.year
+                    .at(dayOffset(DateTime(y)))
+                    .within(firstDay, lastDay),
+              );
             }
           } else if (weekly) {
             final bounds = Period.month.at(dayOffset(focus));
@@ -1468,262 +1737,29 @@ class _StatementPageState extends State<_StatementPage> {
               ranges.add(book.summaryMonth(DateTime(focus.year, m)));
             }
           }
-          final sums = [
-            for (final d in ranges) r.stats.sum(d, r.incoming ? 1 : 0),
-          ];
-          final maxValue = sums.fold<int>(1, math.max);
-          Widget item(int i) {
-            final d = ranges[i],
-                selected = d == r.span,
-                now = d.contains(0),
-                v = sums[i];
-            final isList = weekly || year;
-            final first = dateAt(d.start), last = dateAt(d.end);
-            final title = year
-                ? '${first.year}年'
-                : weekly
-                ? (first.year != last.year
-                      ? '${first.year}年${shortDate(first)} – ${last.year}年${shortDate(last)}'
-                      : '${shortDate(first)} – ${first.month == last.month ? '${last.day}日' : shortDate(last)}')
-                : '${i + 1}月';
-            final color = selected
-                ? ctx.surface
-                : v == 0
-                ? quiet
-                : ctx.text;
-            final digits = places(book.base);
-            final amount = hidden
-                ? '••••'
-                : v == 0
-                ? ''
-                : '${symbolOf(book.base)}${rawUnits((v / math.pow(10, digits)).round(), 0, group: true)}';
-            final balance = Row(
-              children: [
-                if (now && isList)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 7),
-                    child: Icon(Icons.circle, size: 6, color: color),
-                  ),
-                Expanded(
-                  child: text(
-                    amount,
-                    11.5,
-                    color: selected ? ctx.surface.withValues(alpha: .8) : quiet,
-                    weight: semibold,
-                    end: isList,
-                  ),
-                ),
-                if (now && !isList) Icon(Icons.circle, size: 6, color: color),
-              ],
-            );
-            return action(
-              AnimatedContainer(
-                duration: Duration(milliseconds: still ? 0 : 190),
-                height: isList ? 54 : 67,
-                padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
-                decoration: BoxDecoration(
-                  color: selected ? ctx.text : outline,
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (isList)
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Expanded(
-                              flex: 4,
-                              child: text(
-                                title,
-                                14.5,
-                                weight: strong,
-                                color: color,
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            SizedBox(
-                              width: math.min(
-                                80.0,
-                                MediaQuery.sizeOf(ctx).width * .19,
-                              ),
-                              child: balance,
-                            ),
-                          ],
-                        ),
-                      )
-                    else ...[
-                      SizedBox(
-                        height: 19,
-                        child: text(title, 14.5, color: color, weight: strong),
-                      ),
-                      SizedBox(height: 15, child: balance),
-                      const Spacer(),
-                    ],
-                    const SizedBox(height: 5),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: Container(
-                        height: 4,
-                        color: selected
-                            ? ctx.surface.withValues(alpha: .16)
-                            : outline,
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: hidden ? 0 : unit(v / maxValue),
-                          child: ColoredBox(
-                            color: selected ? ctx.surface : purple,
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              () => Navigator.pop(ctx, d),
-              label: now ? '今天在这里' : null,
-              key: 'classic-slot-${d.start}',
-            );
-          }
-
-          Widget arrow(int delta) {
-            final back = delta < 0;
-            final enabled = back ? earlier : later;
-            final icon = back
-                ? Icons.chevron_left_rounded
-                : Icons.chevron_right_rounded;
-            final title = weekly
-                ? (back ? '前一个月' : '后一个月')
-                : (back ? '前一年' : '后一年');
-            if (enabled) {
-              return ActionIcon(icon, title, () => move(delta), fg: ctx.text);
-            }
-            return Semantics(
-              label: title,
-              enabled: false,
-              button: true,
-              child: SizedBox.square(
-                dimension: 48,
-                child: Icon(
-                  icon,
-                  size: 23,
-                  color: quiet.withValues(alpha: .32),
-                ),
-              ),
-            );
-          }
-
-          final heading = year
-              ? '看哪一年'
-              : weekly
-              ? '${focus.year}年${focus.month}月'
-              : '${focus.year}年';
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (year)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 17, top: 3),
-                  child: text(heading, 18, weight: strong, middle: true),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      arrow(-1),
-                      Expanded(
-                        child: text(
-                          heading,
-                          19.5,
-                          weight: FontWeight.w800,
-                          middle: true,
-                        ),
-                      ),
-                      arrow(1),
-                    ],
-                  ),
-                ),
-              Flexible(
-                child: ListView.builder(
-                  key: ValueKey('${r.period}-$months'),
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(16, 5, 16, 6),
-                  itemCount: weekly || year ? ranges.length : 4,
-                  itemBuilder: (ctx, i) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: weekly || year
-                        ? item(i)
-                        : Row(
-                            children: [
-                              for (int m = 0; m < 3; m++) ...[
-                                if (m > 0) const SizedBox(width: 8),
-                                Expanded(child: item(3 * i + m)),
-                              ],
-                            ],
-                          ),
-                  ),
-                ),
-              ),
-              if (!year && !weekly)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(31, 0, 31, 10),
-                  child: Column(
-                    children: [
-                      rule(),
-                      action(
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.calendar_today_outlined,
-                                size: 17,
-                                color: quiet,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    text('每月从几号算起', 14.5, weight: semibold),
-                                    const SizedBox(height: 4),
-                                    text('比如从发工资那天', 12.5, color: quiet),
-                                  ],
-                                ),
-                              ),
-                              text(
-                                '${book.statementDay} 号',
-                                15,
-                                weight: strong,
-                              ),
-                              next(),
-                            ],
-                          ),
-                        ),
-                        () async {
-                          final old = book.statementDay;
-                          await host.setStart(week: false);
-                          if (ctx.mounted &&
-                              mounted &&
-                              old != book.statementDay) {
-                            Navigator.pop(
-                              ctx,
-                              r.span.contains(0)
-                                  ? book
-                                        .rangeFor(Period.month)
-                                        .within(firstDay, lastDay)
-                                  : book.summaryMonth(r.start),
-                            );
-                          }
-                        },
-                        key: 'classic-statement-start',
-                      ),
-                    ],
-                  ),
-                ),
-            ],
+          return _PeriodPicker(
+            period: r.period!,
+            focus: focus,
+            selected: r.span,
+            ranges: ranges,
+            earlier: earlier,
+            later: later,
+            move: move,
+            weekStart: book.weekStart,
+            statementDay: book.statementDay,
+            onPick: (d) => Navigator.pop(ctx, d),
+            configure: () async {
+              final old = book.statementDay;
+              await host.setStart(week: false);
+              if (ctx.mounted && mounted && old != book.statementDay) {
+                Navigator.pop(
+                  ctx,
+                  r.span.contains(0)
+                      ? book.rangeFor(Period.month).within(firstDay, lastDay)
+                      : book.summaryMonth(r.start),
+                );
+              }
+            },
           );
         },
       ),
@@ -1731,30 +1767,51 @@ class _StatementPageState extends State<_StatementPage> {
     if (mounted) showSpan(selected);
   }
 
-  Widget legend(String label, Color tone, {bool hatch = false}) => Row(
+  Widget legend(
+    String label,
+    Color tone, {
+    bool hatch = false,
+    bool rule = false,
+  }) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(3),
-        child: SizedBox.square(
-          dimension: 10,
-          child: hatch
-              ? CustomPaint(painter: _ForecastInk(tone))
-              : ColoredBox(color: tone),
+      if (rule)
+        CustomPaint(
+          painter: _BudgetRule(tone, context.surface),
+          size: const Size(17, 10),
+        )
+      else
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: SizedBox.square(
+            dimension: 10,
+            child: hatch
+                ? CustomPaint(painter: _ForecastInk(tone))
+                : ColoredBox(color: tone),
+          ),
         ),
-      ),
       const SizedBox(width: 4),
       Text(label, style: type(12, color: quiet)),
     ],
   );
 
   String shortValue(int n) {
+    if (n < 0) return '−${shortValue(-n)}';
     final value = n / math.pow(10, places(book.base));
     if (value >= 100000000) return '${(value / 100000000).toStringAsFixed(1)}亿';
     if (value >= 10000) return '${(value / 10000).toStringAsFixed(1)}万';
     if (value > 0 && value < 1) return '<1';
     return rawUnits(value.round(), 0, group: true);
   }
+
+  Widget _reportResize(int millis, Widget child) => still
+      ? child
+      : AnimatedSize(
+          duration: Duration(milliseconds: millis),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: child,
+        );
 
   Widget trend() {
     final r = report, bins = report.bins;
@@ -1765,8 +1822,12 @@ class _StatementPageState extends State<_StatementPage> {
       Period.year => '每月收支',
       _ => '收支变化',
     };
+    final limit = hidden || window.custom ? null : r.barsBudget;
+    final forecast = !hidden && bins.any((b) => b.due > 0);
+    const height = 72.0;
+    const footer = 21.0;
     final maxValue = bins.fold<int>(
-      1,
+      limit ?? 1,
       (value, b) => math.max(value, math.max(b.paid + b.due, b.received)),
     );
     Widget bin(TrendBin b) {
@@ -1788,11 +1849,10 @@ class _StatementPageState extends State<_StatementPage> {
               final w = box.maxWidth;
               final width = w * .42, narrow = w * .15, space = w * .056;
               final x = (w - width - narrow - space) / 2;
-              const height = 134.0;
               return Column(
                 children: [
                   SizedBox(
-                    height: height + 21,
+                    height: height + (annual ? 7 : 21),
                     child: TweenAnimationBuilder<double>(
                       key: ValueKey((b.range, amount, b.received, hidden)),
                       duration: Duration(
@@ -1803,7 +1863,11 @@ class _StatementPageState extends State<_StatementPage> {
                       builder: (ctx, v, _) {
                         double size(int n) => n <= 0 || hidden
                             ? 0
-                            : math.max(2.0, n / maxValue * height) * v;
+                            : math.max(
+                                    limit == null ? 2.0 : 0.0,
+                                    n / maxValue * height,
+                                  ) *
+                                  v;
                         final paid = size(b.paid),
                             total = size(amount),
                             received = size(b.received);
@@ -1870,9 +1934,9 @@ class _StatementPageState extends State<_StatementPage> {
                               ),
                             if (value.isNotEmpty && !annual)
                               Positioned(
-                                left: 0,
-                                bottom: total + 4,
-                                width: w - narrow - space,
+                                left: x - space,
+                                bottom: limit == null ? total + 4 : height + 4,
+                                width: width + space * 1.6,
                                 height: 15,
                                 child: text(
                                   value,
@@ -1889,7 +1953,7 @@ class _StatementPageState extends State<_StatementPage> {
                   ),
                   const SizedBox(height: 5),
                   SizedBox(
-                    height: 16,
+                    height: footer - 5,
                     child: text(
                       label,
                       annual ? 11.7 : 12.5,
@@ -1910,13 +1974,15 @@ class _StatementPageState extends State<_StatementPage> {
       Column(
         children: [
           SizedBox(
-            height: 22,
+            height: 34,
             child: Row(
               children: [
-                Expanded(flex: 4, child: text(heading, 16.5, weight: strong)),
+                Icon(Icons.bar_chart_rounded, size: 21, color: context.link),
+                const SizedBox(width: 9),
+                Expanded(child: text(heading, 15, weight: semibold)),
                 const SizedBox(width: 6),
                 Flexible(
-                  flex: 6,
+                  flex: 2,
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: FittedBox(
@@ -1925,10 +1991,20 @@ class _StatementPageState extends State<_StatementPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           legend('支出', purple),
-                          const SizedBox(width: 10),
-                          legend('预计', const Color(0xff8caaff), hatch: true),
-                          const SizedBox(width: 10),
+                          if (forecast) ...[
+                            const SizedBox(width: 9),
+                            legend('预计', const Color(0xff8caaff), hatch: true),
+                          ],
+                          const SizedBox(width: 9),
                           legend('收入', green),
+                          if (limit != null) ...[
+                            const SizedBox(width: 9),
+                            Semantics(
+                              label: '月预算 ${money(limit)}',
+                              excludeSemantics: true,
+                              child: legend('月预算', budgetInk, rule: true),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1937,12 +2013,25 @@ class _StatementPageState extends State<_StatementPage> {
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          Row(children: [for (final b in bins) bin(b)]),
+          CustomPaint(
+            key: const Key('report-trend-plot'),
+            foregroundPainter: limit == null
+                ? null
+                : _BudgetRule(
+                    budgetInk,
+                    context.surface,
+                    aboveBase: height * limit / maxValue,
+                    footer: footer,
+                  ),
+            child: RepaintBoundary(
+              key: const Key('report-trend-bars'),
+              child: Row(children: [for (final b in bins) bin(b)]),
+            ),
+          ),
         ],
       ),
       key: 'classic-trend',
-      pad: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      pad: const EdgeInsets.fromLTRB(16, 6, 16, 12),
     );
   }
 
@@ -1974,9 +2063,13 @@ class _StatementPageState extends State<_StatementPage> {
     final share = base == null || hidden || base <= 0
         ? ''
         : '  ·  ${percent(group.sum, base)}';
+    final count = group.rows.length;
+    final details = context.english
+        ? '$count ${count == 1 ? "entry" : "entries"}$share'
+        : '$count 笔$share';
     return action(
-      SizedBox(
-        height: 54,
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
           children: [
             SizedBox(
@@ -1990,51 +2083,52 @@ class _StatementPageState extends State<_StatementPage> {
             const SizedBox(width: 12),
             Expanded(
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    height: 22,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: text(group.label, 14.5, weight: semibold),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Text(
+                          group.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(15, weight: semibold),
                         ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          flex: 2,
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: text(
-                              '${group.rows.length} 笔$share',
-                              12.5,
-                              color: quiet,
-                              end: true,
-                            ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        flex: 6,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: text(
+                            money(group.sum),
+                            15,
+                            weight: semibold,
+                            end: true,
                           ),
                         ),
-                        const SizedBox(width: 7),
-                        Flexible(
-                          flex: 3,
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: text(
-                              money(group.sum),
-                              14,
-                              weight: semibold,
-                              end: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 6),
-                  track(
-                    group.sum / math.max(1, largest),
-                    night ? color : mix(color, Colors.black, .17),
-                    5,
-                    squareEnd: true,
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: base == null ? 7 : 6,
+                        child: track(
+                          math.max(0, group.sum) / math.max(1, largest),
+                          night ? color : mix(color, Colors.black, .17),
+                          5,
+                          squareEnd: true,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: base == null ? 3 : 5,
+                        child: text(details, 13, color: quiet, end: true),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -2047,166 +2141,20 @@ class _StatementPageState extends State<_StatementPage> {
     );
   }
 
-  void selectCategory(int index) {
-    if (!mounted) return;
-    final label = report.categories[index].label;
-    if (window.selected == label) return;
-    host.tick();
-    host.change(() => window.selected = label);
-  }
-
-  Widget categoryGraph() {
-    final r = report, list = r.categories;
-    final shares = [for (final g in list) r.total > 0 ? g.sum / r.total : 0.0];
-    final chosen = math.max(
-      0,
-      list.indexWhere((g) => g.label == window.selected),
-    );
-    final selected = list[chosen];
-    final tones = [for (final g in list) groupColor(g)];
-    return LayoutBuilder(
-      builder: (ctx, box) {
-        final width = math.min(132.0, box.maxWidth * .42);
-        final ringCenter = Offset(width / 2, width / 2);
-        int? hit(Offset p) {
-          final d = p - ringCenter;
-          if (d.distance < width * .30 || d.distance > width * .53) return null;
-          var t = ((d.direction + math.pi / 2) % (2 * math.pi)) / (2 * math.pi);
-          for (int i = 0; i < shares.length; i++) {
-            if (t <= shares[i]) return i;
-            t -= shares[i];
-          }
-          return shares.length - 1;
-        }
-
-        return SizedBox(
-          height: 150,
-          child: Row(
-            children: [
-              Semantics(
-                button: true,
-                label: '${selected.label}明细',
-                child: GestureDetector(
-                  key: const Key('classic-donut'),
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: (d) {
-                    final index = hit(d.localPosition);
-                    if (index == null || hidden || index == chosen) {
-                      groupSheet(selected);
-                    } else {
-                      selectCategory(index);
-                    }
-                  },
-                  onHorizontalDragUpdate: (d) {
-                    final index = hit(d.localPosition);
-                    if (index != null && !hidden) selectCategory(index);
-                  },
-                  child: RepaintBoundary(
-                    child: SizedBox.square(
-                      dimension: width,
-                      child: CustomPaint(
-                        painter: _RingShare(shares, tones, hidden, outline),
-                        child: Center(
-                          child: SizedBox(
-                            width: width * .57,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox(
-                                  height: 27,
-                                  child: text(
-                                    hidden
-                                        ? '••••'
-                                        : r.total == 0
-                                        ? '—'
-                                        : percent(selected.sum, r.total),
-                                    22,
-                                    weight: strong,
-                                    middle: true,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                SizedBox(
-                                  height: 18,
-                                  child: text(
-                                    selected.label,
-                                    12.5,
-                                    color: quiet,
-                                    middle: true,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 17),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (int i = 0; i < math.min(3, list.length); i++)
-                      action(
-                        SizedBox(
-                          height: 50,
-                          child: Row(
-                            children: [
-                              Icon(Icons.circle, color: tones[i], size: 10),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    SizedBox(
-                                      height: 17,
-                                      child: text(
-                                        list[i].label,
-                                        13.5,
-                                        color: quiet,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    SizedBox(
-                                      height: 20,
-                                      child: text(
-                                        money(list[i].sum),
-                                        14,
-                                        weight: semibold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                color: quiet.withValues(alpha: .8),
-                                size: 17,
-                              ),
-                            ],
-                          ),
-                        ),
-                        () => groupSheet(list[i]),
-                        hold: () => selectCategory(i),
-                        key: 'classic-category-$i',
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  final _compareMix = ValueNotifier(false);
+  _ReportMixData? _mix;
 
   Widget breakdown() {
     final r = report;
     final groups = byShop ? r.shops : r.categories;
+    // Negative groups have no meaningful sector. Keep the signed list,
+    // including the refund, rather than inventing a share of the net total.
+    final showList = byShop || groups.any((group) => group.sum < 0);
+    if (!showList && groups.isNotEmpty && _mix?.report != r) {
+      _mix = _ReportMixData(r);
+    }
+    final canCompare =
+        !hidden && !showList && groups.isNotEmpty && _mix!.showComparison;
     return paper(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2216,6 +2164,24 @@ class _StatementPageState extends State<_StatementPage> {
               Expanded(
                 child: text(r.incoming ? '收入来源' : '支出去向', 16.5, weight: strong),
               ),
+              if (canCompare)
+                ValueListenableBuilder<bool>(
+                  valueListenable: _compareMix,
+                  builder: (ctx, bars, _) => ActionIcon(
+                    bars
+                        ? Icons.donut_large_rounded
+                        : Icons.stacked_bar_chart_rounded,
+                    bars ? '显示分类环图' : '对比两期占比',
+                    () {
+                      host.tick();
+                      _compareMix.value = !bars;
+                    },
+                    fg: context.link,
+                    size: 21,
+                    extent: 44,
+                    key: const Key('report-shape'),
+                  ),
+                ),
               const SizedBox(width: 10),
               _StatementChoice(
                 ['分类', '商户'],
@@ -2231,33 +2197,32 @@ class _StatementPageState extends State<_StatementPage> {
             ],
           ),
           const SizedBox(height: 10),
-          AnimatedSize(
-            duration: Duration(milliseconds: still ? 0 : 245),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: groups.isEmpty
+          _reportResize(
+            245,
+            groups.isEmpty
                 ? host.emptyMessage('这段时间没有${r.direction}')
-                : byShop
+                : showList
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      text('未选商户的${r.direction}按名称汇总', 12.5, color: quiet),
-                      const SizedBox(height: 7),
                       for (int i = 0; i < math.min(5, groups.length); i++)
                         ranking(
                           groups[i],
                           groups.first.sum,
                           i,
-                          merchants: true,
+                          merchants: byShop,
                         ),
                     ],
                   )
-                : categoryGraph(),
+                : ValueListenableBuilder<bool>(
+                    valueListenable: _compareMix,
+                    builder: (ctx, bars, _) => _ReportMix(this, _mix!, bars),
+                  ),
           ),
           if (groups.isNotEmpty) ...[
             const SizedBox(height: 10),
             more(
-              '查看全部 ${groups.length} ${byShop ? '项' : '个分类'}',
+              '全部 ${groups.length} ${byShop ? '项' : '个分类'}',
               () => ranks(merchants: byShop),
               key: 'classic-all-groups',
             ),
@@ -2278,32 +2243,45 @@ class _StatementPageState extends State<_StatementPage> {
       const Color(0xffc482af),
       const Color(0xffb08a47),
     ];
-    final total = units.fold<int>(0, (sum, u) => sum + u.converted);
+    final total = units.fold<int>(
+      0,
+      (sum, u) => sum + math.max(0, u.converted),
+    );
     final missing = units.fold<int>(0, (sum, u) => sum + u.notQuoted);
-    final sources = <Quote>[
-      for (final unit in units) ?book.rates[unit.code],
-      ?book.rates[book.base],
+    final quotes = [
+      for (final code in {book.base, for (final u in units) u.code})
+        if (code != 'CNY') ?book.rates[code],
     ];
-    final origin = sources.map((q) => q.from).toSet();
-    final name = origin.length == 1
-        ? origin.first
-        : origin.length > 1
-        ? '多来源'
-        : '入账时折算';
-    final dates =
-        sources
-            .map((q) => DateTime.tryParse(q.date))
+    final online = quotes
+        .where(
+          (q) => q.from == Online.fiat.origin || q.from == Online.coins.origin,
+        )
+        .toList();
+    final caption = online.isNotEmpty
+        ? '在线汇率'
+        : quotes.isNotEmpty && quotes.every((q) => q.manual || q.from == '手动')
+        ? '手动汇率'
+        : quotes.isNotEmpty && quotes.every((q) => q.from == '示例')
+        ? '示例汇率'
+        : '汇率';
+    final updates =
+        (online.isEmpty ? quotes : online)
+            .map((q) => DateTime.tryParse(q.date)?.toLocal())
             .whereType<DateTime>()
             .toList()
           ..sort();
-    final date = dates.isEmpty ? '' : ' · ${shortDate(dates.last)}';
+    final last = updates.lastOrNull;
+    final stamp = last == null
+        ? ''
+        : context.english
+        ? ' · ${last.month}/${last.day}'
+        : ' · ${shortDate(last)}';
     Widget line(int i) {
       final unit = units[i];
       final title = currencies[unit.code] ?? unit.code;
       return action(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
+        _TapArea(
+          Row(
             children: [
               Icon(Icons.circle, color: colors[i % colors.length], size: 10),
               const SizedBox(width: 7),
@@ -2311,15 +2289,12 @@ class _StatementPageState extends State<_StatementPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(height: 19, child: text(title, 13.5)),
+                    text(title, 14),
                     if (unit.code != book.base || unit.notQuoted > 0)
-                      SizedBox(
-                        height: 17,
-                        child: text(
-                          hidden ? '••••' : cash(unit.original, unit.code),
-                          12.5,
-                          color: quiet,
-                        ),
+                      text(
+                        hidden ? '••••' : cash(unit.original, unit.code),
+                        12.5,
+                        color: quiet,
                       ),
                   ],
                 ),
@@ -2393,44 +2368,24 @@ class _StatementPageState extends State<_StatementPage> {
           const SizedBox(height: 10),
           for (int i = 0; i < units.length; i++) line(i),
           if (missing > 0) text('$missing 笔缺少报价，未计入折合', 12.5, color: orange),
-          const SizedBox(height: 7),
           action(
-            SizedBox(
-              height: 24,
-              child: text('汇率 · $name$date', 12.5, color: quiet),
+            _TapArea(
+              Row(
+                children: [
+                  Expanded(
+                    child: text(
+                      '${context.uiLabel(caption)}$stamp',
+                      14,
+                      color: quiet,
+                    ),
+                  ),
+                  next(),
+                ],
+              ),
             ),
             host.ratesPage,
+            key: 'report-rates',
           ),
-          if (units.any(
-                (u) => !coinIds.containsKey(u.code) && u.code != 'CNY',
-              ) ||
-              book.base != 'CNY' && !coinIds.containsKey(book.base))
-            action(
-              SizedBox(
-                height: 27,
-                child: text(
-                  '在线汇率   ExchangeRate-API ↗',
-                  13,
-                  color: quiet,
-                  weight: semibold,
-                ),
-              ),
-              () => host.sourcePage('https://www.exchangerate-api.com/'),
-            ),
-          if (units.any((u) => coinIds.containsKey(u.code)) ||
-              coinIds.containsKey(book.base))
-            action(
-              SizedBox(
-                height: 27,
-                child: text(
-                  '在线币价   CoinGecko ↗',
-                  13,
-                  color: quiet,
-                  weight: semibold,
-                ),
-              ),
-              () => host.sourcePage('https://www.coingecko.com/'),
-            ),
         ],
       ),
       key: 'classic-currencies',
@@ -2441,25 +2396,21 @@ class _StatementPageState extends State<_StatementPage> {
     final entries = report.transfers;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(21, 10, 21, 9),
-          child: Row(
-            children: [
-              Expanded(child: text('转账与还款', 17.5, weight: strong)),
-              text('不计入收支', 14, color: quiet),
-            ],
-          ),
-        ),
-        for (final e in entries.take(3)) host.voucher(e, page: 3),
-        if (entries.length > 3)
+        action(
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: more(
-              '查看全部 ${entries.length} 笔',
-              () => detailSheet('转账与还款', () => report.transfers),
-              key: 'classic-transfers',
+            padding: const EdgeInsets.fromLTRB(21, 10, 21, 9),
+            child: Row(
+              children: [
+                Expanded(child: text('转账与还款', 17.5, weight: strong)),
+                text('${entries.length} 笔', 14, color: quiet),
+                next(),
+              ],
             ),
           ),
+          () => detailSheet('转账与还款', () => report.transfers),
+          key: 'classic-transfers',
+        ),
+        for (final e in entries.take(3)) host.voucher(e, page: 3),
         const SizedBox(height: 6),
       ],
     );
@@ -2494,18 +2445,9 @@ class _StatementPageState extends State<_StatementPage> {
     );
   }
 
-  String get annualText {
-    final r = report;
-    final monthly = r.stats.sum(Period.month.at(r.anchor), 0);
-    if (r.missingPrices && !hidden) return '部分账单缺少汇率，点开查看原币金额';
-    final suffix = '一年 ${money(r.annual)}';
-    return monthly > 0 && !hidden
-        ? '约占月支出的 ${percent(r.monthly, monthly)}，$suffix'
-        : suffix;
-  }
-
   Widget fixed() {
     final r = report;
+    final en = context.english;
     return action(
       paper(
         Row(
@@ -2517,16 +2459,38 @@ class _StatementPageState extends State<_StatementPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    r.missingPrices && !hidden
-                        ? '固定支出 ${r.fixed.length} 个'
-                        : '固定支出 ${r.fixed.length} 个 · 每月 ${money(r.monthly)}',
+                    en
+                        ? 'Recurring · ${r.fixed.length}'
+                        : '固定支出 · ${r.fixed.length} 项',
                     style: type(15.5, weight: strong, height: 1.35),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    annualText,
-                    style: type(13.5, color: quiet, height: 1.42),
-                  ),
+                  if (!hidden) ...[
+                    const SizedBox(height: 5),
+                    if (r.missingPrices)
+                      Text(
+                        en ? 'Missing exchange rates' : '部分账单缺少汇率',
+                        style: type(13.5, color: quiet),
+                      )
+                    else
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 3,
+                        children: [
+                          for (final label in [
+                            en
+                                ? 'Monthly average ${money(r.monthly)}'
+                                : '月均 ${money(r.monthly)}',
+                            en
+                                ? '12 months from next month ≈ ${money(r.annual)}'
+                                : '下月起 12 个月约 ${money(r.annual)}',
+                          ])
+                            Text(
+                              label,
+                              style: type(13.5, color: quiet, height: 1.35),
+                            ),
+                        ],
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -2569,21 +2533,38 @@ class _StatementPageState extends State<_StatementPage> {
     });
   }
 
-  Widget _adviceTitle() => Padding(
-    key: _adviceHeading,
-    padding: const EdgeInsets.fromLTRB(21, 12, 21, 12),
-    child: KeyedSubtree(
-      key: const Key('classic-insights'),
-      child: text('洞察与建议', 17.5, weight: strong),
-    ),
-  );
+  bool _showAllIdeas = false;
+  List<Widget Function()> _adviceSections(List<ClassicInsight> ideas) => [
+    if (ideas.isNotEmpty) () => _adviceTitle(ideas.length),
+    for (final idea in _showAllIdeas ? ideas : ideas.take(2))
+      () => _adviceCard(idea),
+  ];
 
-  Widget _adviceFooter() => Padding(
-    padding: const EdgeInsets.fromLTRB(22, 4, 22, 22),
-    child: Text(
-      '洞察根据你记下的账和周期账单生成。节省金额按各项条件单独试算，实际以服务商为准。',
-      style: type(12.5, color: quiet, height: 1.45),
-      textAlign: TextAlign.center,
+  Widget _adviceTitle(int count) => Padding(
+    key: _adviceHeading,
+    padding: const EdgeInsets.fromLTRB(21, 0, 11, 0),
+    child: Row(
+      children: [
+        Expanded(
+          child: KeyedSubtree(
+            key: const Key('classic-insights'),
+            child: text(context.uiLabel('建议'), 17.5, weight: strong),
+          ),
+        ),
+        if (count > 2)
+          TextButton(
+            key: const Key('more-insights'),
+            onPressed: () => setState(() => _showAllIdeas = !_showAllIdeas),
+            child: Text(
+              _showAllIdeas
+                  ? context.uiLabel('收起')
+                  : context.english
+                  ? 'All $count'
+                  : '全部 $count 条',
+              style: type(14, color: context.link),
+            ),
+          ),
+      ],
     ),
   );
 
@@ -2591,7 +2572,14 @@ class _StatementPageState extends State<_StatementPage> {
     final current = host._ideas;
     switch (idea.kind) {
       case InsightKind.budget:
-        ranks(source: () => host._ideas.budgetStatement);
+        ranks(
+          budget: true,
+          source: () => ClassicStatement(
+            book,
+            host.budgetIndex,
+            host._ideas.budgetStatement.span,
+          ),
+        );
       case InsightKind.change:
         compare(group: idea.comparison, source: () => host._ideas.current);
       case InsightKind.drinks:
@@ -2637,15 +2625,19 @@ class _StatementPageState extends State<_StatementPage> {
                 if (index == 0) {
                   final annual = active.yearlySaving;
                   final basis = switch (active.kind) {
-                    InsightKind.assistants ||
-                    InsightKind.music => '只保留其中年费用最低的一项，按未来 12 个完整月的待扣金额试算。',
-                    InsightKind.recurring => '按未来 12 个完整月的待扣金额估算，外币按当前汇率折算。',
+                    InsightKind.assistants || InsightKind.music =>
+                      '${active.note}。只保留年费用最低的一项，按下月起 12 个月估算',
+                    InsightKind.recurring => '${active.note}。外币按当前汇率折算',
                     _ => active.note,
                   };
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(
-                      annual == null ? basis : '$basis 每年约省 ${money(annual)}。',
+                      annual == null ||
+                              active.kind == InsightKind.assistants ||
+                              active.kind == InsightKind.music
+                          ? basis
+                          : '$basis。每年约省 ${money(annual)}',
                       style: type(13.5, color: quiet, height: 1.5),
                     ),
                   );
@@ -2706,18 +2698,9 @@ class _StatementPageState extends State<_StatementPage> {
         ? book.card(idea.target)
         : null;
     final amount = idea.yearlySaving;
-    final issuer = account != null && account.icon < 16 && book.demo
-        ? _issuerMatch(account.name)
-        : -1;
     final icons = account == null
         ? marks(idea.rows)
-        : _Mark(
-            issuer >= 0 ? issuer : account.icon,
-            25,
-            ring: false,
-            photo: account.emblem,
-            brandName: account.name,
-          );
+        : _AccountEmblem(account, 25);
     if (amount == null || amount <= 0) return icons;
     // A two-line wrap keeps the amount readable on small displays.
     return SizedBox(
@@ -2736,7 +2719,7 @@ class _StatementPageState extends State<_StatementPage> {
               borderRadius: BorderRadius.circular(18),
             ),
             child: fitText(
-              '每年省 ${money(amount)}',
+              '预计年省 ${money(amount)}',
               type(13.2, color: good, weight: strong),
             ),
           ),
@@ -2784,11 +2767,17 @@ class _StatementPageState extends State<_StatementPage> {
                     idea.title,
                     style: type(15.8, weight: strong, height: 1.35),
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    idea.note,
-                    style: type(13.5, color: quiet, height: 1.42),
-                  ),
+                  // A shortfall plus the planned debit reveals the account
+                  // balance. Only the protected forecast may show the gap.
+                  if (idea.kind == InsightKind.renewal ||
+                      idea.kind == InsightKind.drinks ||
+                      idea.kind == InsightKind.delivery) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      idea.note,
+                      style: type(13.5, color: quiet, height: 1.42),
+                    ),
+                  ],
                   if (idea.kind != InsightKind.budget &&
                       idea.kind != InsightKind.change) ...[
                     const SizedBox(height: 10),
@@ -2796,6 +2785,12 @@ class _StatementPageState extends State<_StatementPage> {
                   ],
                 ],
               ),
+            ),
+            IconButton(
+              key: Key('idea-menu-${idea.id}'),
+              tooltip: context.uiLabel('管理建议'),
+              onPressed: () => host.ideaMenu(idea),
+              icon: Icon(Icons.more_horiz_rounded, color: quiet, size: 21),
             ),
           ],
         ),
@@ -2844,6 +2839,8 @@ class _CategoryMark extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
+    final image = _categoryArt(category, size);
+    if (image != null) return image;
     final color = _classicCategoryColor(category);
     final icon = _receiptLook(category).$2;
     return Container(
@@ -2875,37 +2872,45 @@ class _CategoryAllowance extends StatelessWidget {
     this.host, {
     this.summary = false,
     this.usual,
+    this.prices,
   });
   final Category c;
   final int limit, paid;
   final _OverviewState host;
   final bool summary;
   final String? usual;
+  final PriceCoverage? prices;
 
   @override
   Widget build(BuildContext context) {
     final hidden = host.hidden;
-    final over = !hidden && limit > 0 && paid > limit;
+    final missing = (prices?.missing ?? 0) > 0;
+    final over = !hidden && !missing && limit > 0 && paid > limit;
     final tint = over
         ? (context.dark ? const Color(0xffff965b) : const Color(0xffbf4c08))
         : _classicCategoryColor(c);
     String amount(int n, {bool compact = false}) =>
         hidden ? '••••' : host.book.displayUnits(n, compact: compact);
+    String spent(int n) => prices?.describe(amount(n)) ?? amount(n);
     final rest = hidden
         ? '••••'
         : over
-        ? '超出 ${amount(paid - limit)}'
-        : '剩余 ${amount(limit - paid)}';
+        ? '超出 ${spent(paid - limit)}'
+        : '剩余 ${spent(limit - paid)}';
     final current = hidden
         ? '••••'
+        : missing
+        ? context.english
+              ? 'Rate needed'
+              : '待折合'
         : summary
-        ? '${amount(paid)} / ${amount(limit, compact: true)}'
+        ? '${spent(paid)} / ${amount(limit, compact: true)}'
         : limit > 0
-        ? '花了 ${amount(paid)}'
-        : paid > 0
-        ? '本月 ${amount(paid)}'
+        ? '${paid < 0 ? '净支出' : '花了'} ${spent(paid)}'
+        : paid != 0
+        ? '本月 ${spent(paid)}'
         : '本月还没花';
-    final used = !hidden && !summary && limit == 0 && usual != null
+    final used = !hidden && !missing && !summary && limit == 0 && usual != null
         ? '$current · 平时约 $usual'
         : current;
     Widget right(String label, TextStyle style) => Flexible(
@@ -2962,7 +2967,7 @@ class _CategoryAllowance extends StatelessWidget {
                       alignment: Alignment.centerLeft,
                     ),
                   ),
-                  if (limit > 0 && summary)
+                  if (limit > 0 && summary && !missing)
                     right(
                       rest,
                       type(
@@ -2985,7 +2990,7 @@ class _CategoryAllowance extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              if (limit > 0 && !summary) ...[
+              if (limit > 0 && !summary && !missing) ...[
                 track(),
                 const SizedBox(height: 6),
               ],
@@ -2998,14 +3003,17 @@ class _CategoryAllowance extends StatelessWidget {
                       alignment: Alignment.centerLeft,
                     ),
                   ),
-                  if (limit > 0 && !summary && !hidden)
+                  if (limit > 0 && !summary && !hidden && !missing)
                     right(
                       rest,
                       type(12.5, color: over ? tint : context.secondary),
                     ),
                 ],
               ),
-              if (limit > 0 && summary) ...[const SizedBox(height: 7), track()],
+              if (limit > 0 && summary && !missing) ...[
+                const SizedBox(height: 7),
+                track(),
+              ],
             ],
           ),
         ),
@@ -3069,13 +3077,35 @@ class _AllowanceEdge extends CustomClipper<Path> {
 }
 
 extension _ClassicCaps on _OverviewState {
+  // Scope price exceptions to the same parent IDs and eligible postings as
+  // LedgerBook.allocations. Most ledgers only need the indexed coverage check.
+  Map<String, PriceCoverage> _capPrices(DaySpan span) {
+    if (hidden) return const {};
+    final index = budgetIndex;
+    if (index.coverage(span, flow: Flow.expense).exact) return const {};
+    final result = <String, PriceCoverage>{};
+    for (final entry in index.rows(span, flow: Flow.expense)) {
+      final missing = book.missingPosted(entry);
+      if (!missing && !book.estimatesPosted(entry)) continue;
+      final id = book.categoryKey(entry);
+      final parent = book.category(id)?.parent ?? '';
+      final root = parent.isEmpty ? id : parent;
+      final previous = result[root] ?? (missing: 0, estimated: 0);
+      result[root] = (
+        missing: previous.missing + (missing ? 1 : 0),
+        estimated: previous.estimated + (missing ? 0 : 1),
+      );
+    }
+    return result;
+  }
+
   // Approximate a typical month from up to three prior calendar months.
   // Include quiet months, but never count months before the book started.
   Map<String, String> _usualSpending() {
     if (hidden) return const {};
-    final first = book.all.reversed.where((e) => e.counts).firstOrNull;
+    final first = stats.firstPostingDay;
     if (first == null) return const {};
-    final begin = dateAt(first.day);
+    final begin = dateAt(first);
     final months = ((today.year - begin.year) * 12 + today.month - begin.month)
         .clamp(0, 3);
     if (months == 0) return const {};
@@ -3100,13 +3130,17 @@ extension _ClassicCaps on _OverviewState {
     return result;
   }
 
-  Future<void> classicChangeCap(Category c, int paid) async {
+  Future<void> classicChangeCap(
+    Category c,
+    int paid,
+    PriceCoverage? prices,
+  ) async {
     final current = book.caps[c.id];
     final n = await budgetInput(
       '${c.name}预算',
       initial: current,
       clear: current != null,
-      note: hidden ? null : '本月已花 ${cash(paid, book.base)}',
+      note: hidden || prices != null ? null : '本月已花 ${cash(paid, book.base)}',
     );
     if (!mounted || n == null) return;
     mutate(() {
@@ -3124,6 +3158,7 @@ extension _ClassicCaps on _OverviewState {
         final assigned = all.where((c) => (book.caps[c.id] ?? 0) > 0).toList();
         final open = all.where((c) => !c.hidden && !assigned.contains(c));
         final paid = book.allocations(Period.month.at(0), posted: true);
+        final quotes = _capPrices(Period.month.at(0));
         final usual = _usualSpending();
         final total = book.budget,
             remaining = book.unallocated,
@@ -3140,7 +3175,7 @@ extension _ClassicCaps on _OverviewState {
           key: Key('classic-cap-${c.id}'),
           behavior: HitTestBehavior.opaque,
           onTap: () async {
-            await classicChangeCap(c, paid[c.id] ?? 0);
+            await classicChangeCap(c, paid[c.id] ?? 0, quotes[c.id]);
             refresh();
           },
           child: Padding(
@@ -3151,6 +3186,7 @@ extension _ClassicCaps on _OverviewState {
               paid[c.id] ?? 0,
               this,
               usual: usual[c.id],
+              prices: quotes[c.id],
             ),
           ),
         );
@@ -3322,120 +3358,22 @@ class _StatementChoice extends StatelessWidget {
   final bool reduce;
   final String tag;
   @override
-  Widget build(BuildContext context) {
-    final night = context.dark;
-    final duration = Duration(milliseconds: reduce ? 0 : 235);
-    return Container(
-      width: width,
-      height: 46,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: night ? .21 : .73),
-          width: .7,
-        ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: night
-              ? const [Color(0xff41414a), Color(0xff2b2b30), Color(0xff36363f)]
-              : const [Color(0xfffdfdfd), Color(0xeefafafa), Color(0xfffdfdfd)],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: night ? .21 : .10),
-            blurRadius: 19,
-            offset: const Offset(0, 5),
-          ),
-        ],
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: _Segments(
+      labels,
+      selected,
+      pick,
+      height: 42,
+      touchHeight: 48,
+      reduce: reduce,
+      itemKey: (i) => Key(
+        tag == 'report'
+            ? (i == 0 ? 'classic-custom' : 'classic-report-${i - 1}')
+            : 'classic-$tag-$i',
       ),
-      child: LayoutBuilder(
-        builder: (ctx, box) {
-          final w = box.maxWidth / labels.length;
-          return GestureDetector(
-            // Each segment provides its own tap target. The enclosing drag
-            // surface must not add a second offset to the semantic bounds.
-            excludeFromSemantics: true,
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragUpdate: (d) {
-              final i = (d.localPosition.dx / w).floor().clamp(
-                0,
-                labels.length - 1,
-              );
-              if (i != selected) pick(i);
-            },
-            child: Stack(
-              children: [
-                if (selected >= 0)
-                  AnimatedPositioned(
-                    duration: duration,
-                    curve: Curves.easeOutQuart,
-                    left: w * selected,
-                    width: w,
-                    top: 0,
-                    bottom: 0,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: night ? const Color(0xff3b3b41) : Colors.white,
-                        borderRadius: BorderRadius.circular(25),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: night ? .36 : .12,
-                            ),
-                            blurRadius: 11,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                Row(
-                  children: [
-                    for (int i = 0; i < labels.length; i++)
-                      Expanded(
-                        child: Semantics(
-                          container: true,
-                          label: labels[i],
-                          excludeSemantics: true,
-                          selected: i == selected,
-                          button: true,
-                          onTap: () => pick(i),
-                          child: GestureDetector(
-                            key: Key(
-                              tag == 'report'
-                                  ? (i == 0
-                                        ? 'classic-custom'
-                                        : 'classic-report-${i - 1}')
-                                  : 'classic-$tag-$i',
-                            ),
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => pick(i),
-                            child: Center(
-                              child: fitText(
-                                labels[i],
-                                type(
-                                  14.8,
-                                  weight: i == selected ? strong : semibold,
-                                  color: i == selected
-                                      ? ctx.text
-                                      : ctx.secondary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
+    ),
+  );
 }
 
 class _StatementRule extends CustomPainter {
@@ -3476,46 +3414,4 @@ class _ForecastInk extends CustomPainter {
 
   @override
   bool shouldRepaint(_ForecastInk old) => old.tone != tone || old.gap != gap;
-}
-
-class _RingShare extends CustomPainter {
-  _RingShare(this.shares, this.colors, this.hidden, this.background);
-  final List<double> shares;
-  final List<Color> colors;
-  final bool hidden;
-  final Color background;
-  @override
-  void paint(Canvas c, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.shortestSide * .42;
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.shortestSide * .16;
-    final circle = Rect.fromCircle(center: center, radius: radius);
-    if (hidden || !shares.any((v) => v > 0)) {
-      c.drawCircle(center, radius, p..color = background);
-      return;
-    }
-    double start = -math.pi / 2;
-    for (int i = 0; i < shares.length; i++) {
-      final angle = 2 * math.pi * shares[i];
-      if (angle <= 0) continue;
-      final space = shares.length <= 1 ? 0.0 : math.min(.032, angle * .19);
-      c.drawArc(
-        circle,
-        start + space / 2,
-        angle - space,
-        false,
-        p..color = colors[i],
-      );
-      start += angle;
-    }
-  }
-
-  @override
-  bool shouldRepaint(_RingShare old) =>
-      old.hidden != hidden ||
-      old.background != background ||
-      old.colors != colors ||
-      old.shares != shares;
 }

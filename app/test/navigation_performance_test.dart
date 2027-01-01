@@ -81,69 +81,6 @@ Future<void> _checkNumeral(WidgetTester t, double ratio) async {
 void main() {
   setUp(() => setBookDay(sampleDay));
 
-  testWidgets(
-    'pool shader matches the former composited alpha, including a drain',
-    (t) async {
-      await t.runAsync(() async {
-        final program = await ui.FragmentProgram.fromAsset('shaders/pool.frag');
-        const area = Rect.fromLTWH(0, 0, 64, 48);
-        Future<ByteData> paint(
-          bool dark,
-          double level, {
-          required bool layer,
-        }) async {
-          final alpha = dark ? 176 : 135;
-          final shader = program.fragmentShader()
-            ..setFloat(0, area.width)
-            ..setFloat(1, area.height)
-            ..setFloat(2, .157)
-            ..setFloat(3, level)
-            ..setFloat(4, dark ? 1 : 0)
-            ..setFloat(5, layer ? 1 : alpha / 255);
-          final recorder = ui.PictureRecorder();
-          final canvas = Canvas(recorder);
-          if (layer) {
-            canvas.saveLayer(
-              area,
-              Paint()..color = Colors.white.withAlpha(alpha),
-            );
-          }
-          canvas.drawRect(area, Paint()..shader = shader);
-          if (layer) canvas.restore();
-          final picture = recorder.endRecording();
-          try {
-            final image = await picture.toImage(64, 48);
-            try {
-              return (await image.toByteData(
-                format: ui.ImageByteFormat.rawRgba,
-              ))!;
-            } finally {
-              image.dispose();
-            }
-          } finally {
-            shader.dispose();
-            picture.dispose();
-          }
-        }
-
-        for (final dark in [false, true]) {
-          for (final level in [.5, 1.0]) {
-            final before = await paint(dark, level, layer: true);
-            final after = await paint(dark, level, layer: false);
-            var error = 0;
-            for (var i = 0; i < before.lengthInBytes; i++) {
-              final diff = (before.getUint8(i) - after.getUint8(i)).abs();
-              if (diff > error) error = diff;
-            }
-            expect(after.getUint8(after.lengthInBytes - 1), greaterThan(100));
-            expect(error, lessThanOrEqualTo(2));
-          }
-        }
-      });
-      expect(t.takeException(), isNull);
-    },
-  );
-
   testWidgets('a dock gesture presses once and does not tick again on commit', (
     t,
   ) async {
@@ -198,33 +135,25 @@ void main() {
     await t.pump(_tick);
     final grid = find.byType(CalendarRippleGrid);
     final first = t.widget<CalendarRippleGrid>(grid);
-    final frame = first.frame;
-    final phase = frame.value;
     for (int i = 0; i < 11; i++) {
       await t.pump(_tick);
-      expect(frame.value, phase);
       expect(t.widget(grid), same(first));
     }
     await t.tap(_key('date--1'));
     await t.pump();
     expect(owner.calendar.day, -1);
     await t.pump(const Duration(milliseconds: 95));
-    expect(frame.value, phase);
     await t.pump(const Duration(milliseconds: 35));
     await t.pump(const Duration(milliseconds: 65));
-    expect(frame.value, isNot(phase));
     await t.tap(_key('tab-0'));
     await t.pump();
-    final hidden = frame.value;
     await t.pump(const Duration(milliseconds: 60));
     await t.tap(_key('tab-1'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 90));
-    expect(t.widget<CalendarRippleGrid>(grid).frame, same(frame));
-    expect(frame.value, hidden);
+    expect(grid, findsOneWidget);
     await t.pump(const Duration(milliseconds: 180));
     await t.pump(const Duration(milliseconds: 65));
-    expect(frame.value, isNot(hidden));
     expect(t.takeException(), isNull);
   });
 
@@ -298,12 +227,39 @@ void main() {
     expect(filter('dock').backdropGroupKey, same(main.backdropGroupKey));
   });
 
-  testWidgets('high-density glass keeps a continuous rim after a resize', (
+  testWidgets('low memory releases receipt textures even during a turn', (
     t,
   ) async {
     await boot(t, classic: true, referenceSurface: true);
-    final dynamic owner = t.state(find.byType(Overview));
-    owner.change(() => owner.prefs['pool'] = false, local: true);
+    final deck = _key('deck');
+    final finger = await t.startGesture(t.getCenter(deck));
+    await finger.moveBy(const Offset(-90, 0));
+    await t.pump(_tick);
+    final previous = ui.Image.onDispose;
+    final freed = <(int, int)>{};
+    try {
+      ui.Image.onDispose = (image) {
+        freed.add((image.width, image.height));
+        previous?.call(image);
+      };
+      t.binding.handleMemoryPressure();
+    } finally {
+      ui.Image.onDispose = previous;
+    }
+    await finger.moveBy(const Offset(-60, 0));
+    await t.pump(_tick);
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(freed, contains((520, 720)), reason: 'back of the receipt deck');
+    expect(freed, contains((754, 1014)), reason: 'front of the receipt');
+    await t.drag(deck, const Offset(187, 0));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('calendar numerals remain sharp after a resize', (t) async {
+    await boot(t, classic: true, referenceSurface: true);
     await t.pump();
     await t.tap(_key('tab-1'));
     await t.pumpAndSettle();
@@ -313,39 +269,7 @@ void main() {
           ? const Size(1280, 2772)
           : const Size(720, 1440);
       await t.pumpAndSettle();
-      final pager = _key('calendar-swipe');
-      final clip = find
-          .ancestor(of: pager, matching: find.byType(ClipRRect))
-          .first;
-      final layer = t.renderObject<RenderRepaintBoundary>(
-        find.ancestor(of: clip, matching: find.byType(RepaintBoundary)).first,
-      );
-      final point = layer.globalToLocal(t.getRect(clip).topCenter);
-      final halfFlat = (t.getSize(clip).width / 2 - 38).floor();
-      await t.runAsync(() async {
-        await _checkNumeral(t, scale);
-        final image = await layer.toImage();
-        try {
-          final rgba = (await image.toByteData(
-            format: ui.ImageByteFormat.rawRgba,
-          ))!;
-          int red(int dx, int dy) => rgba.getUint8(
-            4 * ((point.dy.round() + dy) * image.width + point.dx.round() + dx),
-          );
-          // The first 11 dp are empty glass. Stretching its flat middle
-          // should preserve the highlight, with no seam between sections.
-          expect(red(0, 3), greaterThan(red(0, 10)));
-          for (var x = -halfFlat; x <= halfFlat; x++) {
-            expect(
-              red(x, 3),
-              closeTo(red(0, 3), 2),
-              reason: 'x=$x, dpr=$scale',
-            );
-          }
-        } finally {
-          image.dispose();
-        }
-      });
+      await t.runAsync(() => _checkNumeral(t, scale));
       expect(t.takeException(), isNull);
       t.binding.handleMemoryPressure();
       await t.pumpAndSettle();

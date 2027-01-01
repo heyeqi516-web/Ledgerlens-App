@@ -8,6 +8,8 @@ class ComputerSettings {
   static final _id = RegExp(r'^[a-f0-9]{64}$');
   static String validFingerprint(Object? value) =>
       value is String && _id.hasMatch(value) ? value : '';
+  bool get configured =>
+      options.containsKey(_minutes) || options.containsKey(_devices);
   int get minutes =>
       durations.contains(options[_minutes]) ? options[_minutes] as int : 15;
   set minutes(int n) {

@@ -59,9 +59,11 @@ class _ClassicFace extends StatelessWidget {
     final pending = hero?.planned == true;
     final plus = hero?.intent == Flow.income;
     final date = dateAt(day);
-    var title = day == 0 ? '今天还没记账' : '这天还没记账';
-    var caption = '${shortDate(date)}  ${week(date)}';
-    var subtitle = '记一笔';
+    var title = context.uiLabel(day == 0 ? '今天还没记账' : '这天还没记账');
+    var caption = context.english
+        ? context.ticketDate(date)
+        : '${shortDate(date)}  ${week(date)}';
+    var subtitle = context.uiLabel('记一笔');
     var total = 0;
     var code = book.base;
     final shown = <Entry>[?hero];
@@ -70,7 +72,7 @@ class _ClassicFace extends StatelessWidget {
       // Existing entries use the stored amounts. Only forecasts are repriced.
       int rows = 0, counted = 0, missing = 0, original = 0;
       final incoming = FenTotal(), posted = FenTotal();
-      bool uniform = true, estimated = false;
+      bool uniform = true, estimated = false, hasRefund = false;
       for (final e in items) {
         if (e.planned != pending) continue;
         rows++;
@@ -78,8 +80,9 @@ class _ClassicFace extends StatelessWidget {
         if (e.income && !e.planned) incoming.add(e, reporting: book);
         if ((hero.counts || pending) && e.intent != hero.intent) continue;
         counted++;
+        hasRefund |= e.isRefund;
         if (e.unit == hero.unit) {
-          original += e.raw.abs();
+          original += e.isRefund ? e.raw : e.raw.abs();
         } else {
           uniform = false;
         }
@@ -88,7 +91,9 @@ class _ClassicFace extends StatelessWidget {
         } else {
           if (book.missingPosted(e)) missing++;
           if (!hidden && book.estimatesPosted(e)) estimated = true;
-          posted.add(e, subtract: e.fen < 0, reporting: book);
+          // Refunds reduce spending. Only non-spending movements are
+          // displayed as magnitudes on the day's receipt.
+          posted.add(e, subtract: !e.isRefund && e.fen < 0, reporting: book);
         }
       }
 
@@ -98,6 +103,11 @@ class _ClassicFace extends StatelessWidget {
       title = single
           ? hero.title
           : '${hero.title} 等 $rows ${pending ? '项' : '笔'}';
+      if (hasRefund) {
+        caption += context.english
+            ? (counted == 1 ? ' · Refund' : ' · Net')
+            : (counted == 1 ? ' · 退款' : ' · 净支出');
+      }
       if (pending) {
         caption += context.studio
             ? (mixed
@@ -455,7 +465,7 @@ class _EntryIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!stacked) return _content(context, size);
-    return _frame(context, _content(context, size * .85));
+    return _frame(_EmbeddedMark(child: _content(context, size * .85)));
   }
 
   Widget _content(BuildContext context, double size) {
@@ -463,15 +473,12 @@ class _EntryIcon extends StatelessWidget {
     if (settlement != null) {
       final target = book.card(settlement);
       if (target != null &&
-          (target.emblem.isNotEmpty ||
+          (target.type.receivableOrDebt ||
+              target.emblem.isNotEmpty ||
               target.icon >= 16 ||
               matchBrand(target.name) != null)) {
         return _AccountEmblem(target, size);
       }
-    }
-    if (!entry.transfer && !entry.correction) {
-      final custom = titleMark(book, entry.title, size);
-      if (custom != null) return custom;
     }
     final result =
         medallion &&
@@ -481,28 +488,27 @@ class _EntryIcon extends StatelessWidget {
         ? Medallion(entry.kind, size: size)
         : _fallback(context);
     if (entry.transfer || entry.correction) return result;
-    return autoMark(context, entry.title, size, result) ?? result;
+    return _artwork(
+      context,
+      book,
+      entry.title,
+      size,
+      result,
+      category: book.category(book.categoryKey(entry)),
+    );
   }
 
   Widget _fallback(BuildContext context) {
     final (tone, icon) = _entryStyle(book, entry);
     final glyph = Icon(icon, color: tone, size: size * .61);
-    return stacked ? glyph : _frame(context, glyph);
+    return stacked ? glyph : _frame(glyph);
   }
 
-  Widget _frame(BuildContext context, Widget child) {
-    return CustomPaint(
-      painter: _PaperShadows(
-        size * .25,
-        BoxShadow(
-          color: Colors.black.withValues(alpha: context.dark ? .32 : .14),
-          blurRadius: size * (behind ? .075 : .2),
-          offset: Offset(0, size * (behind ? .03 : .085)),
-        ),
-        behind
-            ? null
-            : const BoxShadow(color: Color(0x0f000000), blurRadius: 4),
-      ),
+  Widget _frame(Widget child) {
+    return _MarkShadow(
+      size,
+      radius: .25,
+      behind: behind,
       child: Container(
         width: size,
         height: size,

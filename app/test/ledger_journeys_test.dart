@@ -212,7 +212,7 @@ void main() {
       await tap(t, const Key('key-完成'));
       final original = lib.book.records.values.single.id;
       await tap(t, 4);
-      expect(find.text('有没还完的欠款？'), findsOneWidget);
+      expect(find.text('记一笔欠款'), findsOneWidget);
       await hit(t, find.text('添加第一个账户'));
       await setField(t, 'bank-name', '生活费');
       await showAndTap(t, const Key('card-balance'));
@@ -320,7 +320,7 @@ void main() {
       await pop(t);
       await pop(t);
       await _openReceipt(t);
-      await hit(t, find.byIcon(Icons.edit_outlined));
+      await hit(t, find.byKey(const Key('bill-edit')));
       await press(t, '9');
       await tap(t, const Key('key-完成'));
       expect(find.text('请先恢复归档账户或更换账户'), findsOneWidget);
@@ -335,7 +335,7 @@ void main() {
       expect(b.card(cardId)!.archived, isFalse);
       await tap(t, 0);
       await _openReceipt(t);
-      await hit(t, find.byIcon(Icons.edit_outlined));
+      await hit(t, find.byKey(const Key('bill-edit')));
       await press(t, '9');
       await tap(t, const Key('key-完成'));
       expect((b.records[id]!.fen, b.balance(cardId)), (900, 19100));
@@ -448,7 +448,7 @@ void main() {
       expect(find.text('成交汇率'), findsOneWidget);
       expect(find.text(r'$10.25'), findsOneWidget);
       expect(find.text('¥0.35'), findsOneWidget);
-      await hit(t, find.byIcon(Icons.edit_outlined));
+      await hit(t, find.byKey(const Key('bill-edit')));
       await press(t, '80');
       await _enterPanel(t, find.textContaining('实际到账'), '11.50');
       await _enterPanel(t, find.text('手续费 ¥0.35'), '0.50');
@@ -662,6 +662,8 @@ void main() {
       await hit(t, find.text('左边小卡'));
       await hit(t, by('metric-net'));
       await hit(t, find.text('今日价签'));
+      await pop(t);
+      await hit(t, by('control-style'));
       await hit(t, find.text('金穗'));
       lib = await _restart(t, lib);
       final dynamic h = t.state(find.byType(Overview));
@@ -801,7 +803,7 @@ void main() {
       lib = await _restart(t, lib);
       original();
       expect(lib.book.draft?['unit'], 'USD');
-      await hit(t, find.text('继续填写草稿'));
+      await hit(t, find.byKey(const Key('draft-ticket')));
       expect(find.text('稍后再记'), findsOneWidget);
       expect(find.text('无账户 · USD'), findsOneWidget);
       await tap(t, const Key('key-完成'));

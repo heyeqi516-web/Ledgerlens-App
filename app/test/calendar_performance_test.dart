@@ -153,73 +153,17 @@ void main() {
     },
   );
 
-  testWidgets(
-    'the ambient phase yields to swipes and stays stopped on a retained background tab',
-    (t) async {
-      await _open(t);
-      final frame = _grid(t).frame;
-      final drag = await t.startGesture(t.getCenter(_key('calendar-swipe')));
-      await drag.moveBy(const Offset(-36, 0));
-      await t.pump();
-      final at = frame.value;
-      await t.pump(const Duration(milliseconds: 210));
-      expect(frame.value, at);
-      await drag.cancel();
-      await _advance(t);
-      final after = frame.value;
-      await t.pump(const Duration(milliseconds: 210));
-      expect(frame.value, isNot(after));
-      final calendar = _grid(t);
-      await _switch(t, 0);
-      final paused = frame.value;
-      await t.pump(const Duration(seconds: 2));
-      expect(frame.value, paused);
-      await _switch(t, 1);
-      final live = _grid(t).frame;
-      expect(live, same(frame));
-      expect(_grid(t).children.first, same(calendar.children.first));
-      final tick = live.value;
-      await t.pump(const Duration(milliseconds: 500));
-      expect((live.value - tick) % 432, inInclusiveRange(11, 13));
-      expect(t.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'pulling the plug changes the waterline before release and a pointer cancellation restores it',
-    (t) async {
-      await _open(t);
-      final host = _host(t);
-      final water = _grid(t).water;
-      expect(water.value, 1);
-      final gesture = await t.startGesture(t.getCenter(_key('drain')));
-      await gesture.moveBy(const Offset(-31, 0));
-      await t.pump();
-      await gesture.moveBy(const Offset(-30, 0));
-      await t.pump();
-      final middle = water.value;
-      expect(middle, inExclusiveRange(0, 1));
-      expect(host.prefs['pool'], isTrue);
-      await gesture.cancel();
-      await _advance(t, 1800);
-      expect(water.value, 1);
-      expect(host.prefs['pool'], isTrue);
-      await t.drag(_key('drain'), const Offset(-74, 0));
-      await _advance(t, 2000);
-      expect(water.value, 0);
-      expect(host.prefs['pool'], isFalse);
-      final refill = await t.startGesture(t.getCenter(_key('drain')));
-      await refill.moveBy(const Offset(48, 0));
-      await t.pump();
-      expect(water.value, inExclusiveRange(0, 1));
-      await refill.up();
-      await _advance(t, 1700);
-      expect(water.value, 1);
-      expect(host.prefs['pool'], isTrue);
-      expect(t.takeException(), isNull);
-    },
-  );
-
+  testWidgets('no background animation or plug on the settled calendar', (
+    t,
+  ) async {
+    await _open(t);
+    await t.pumpAndSettle();
+    final grid = _grid(t);
+    await t.pump(const Duration(seconds: 2));
+    expect(_grid(t), same(grid));
+    expect(_key('drain'), findsNothing);
+    expect(t.binding.transientCallbackCount, 0);
+  });
   testWidgets(
     'month cache tracks transfers beside expenses, empty dates, privacy and changed week starts',
     (t) async {

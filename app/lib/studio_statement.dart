@@ -299,11 +299,7 @@ extension _StudioStatement on _StatementPageState {
         currenciesCard,
       if (r.transfers.isNotEmpty) transfers,
       if (!r.incoming && r.fixed.isNotEmpty) fixed,
-      if (ideas.isNotEmpty) ...[
-        _adviceTitle,
-        for (final i in ideas) () => _adviceCard(i),
-        _adviceFooter,
-      ],
+      ..._adviceSections(ideas),
     ];
     return DecoratedBox(
       decoration: BoxDecoration(

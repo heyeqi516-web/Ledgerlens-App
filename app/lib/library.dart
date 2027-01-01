@@ -229,7 +229,7 @@ extension _Archive on _OverviewState {
     if (lib == null) {
       Navigator.of(context).popUntil((r) => r.isFirst);
       change(() {
-        book = demo ? LedgerBook.blank() : LedgerBook.showcase();
+        book = demo ? LedgerBook.blank() : LedgerBook.showcase(extended: true);
         account = null;
       });
       return;
@@ -454,14 +454,18 @@ extension _Archive on _OverviewState {
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 2, 6, 15),
           child: Text(
-            '账本有变化时，每天在本机留一份。最近七天按日，再早按周、按月，最多半年。卸载前请先导出。',
+            ctx.uiLabel(
+              points.any((p) => !p.encrypted)
+                  ? '有旧备份尚未加密，卸载前请先导出。'
+                  : '本机备份已加密，卸载前请先导出。',
+            ),
             style: type(14, height: 1.5, color: ctx.secondary),
           ),
         ),
         if (!book.demo)
           _Section([
             _Option(
-              '自动备份',
+              ctx.uiLabel('自动备份'),
               busy
                   ? null
                   : () => update(() async {
@@ -477,21 +481,7 @@ extension _Archive on _OverviewState {
             padding: const EdgeInsets.only(bottom: 13),
             child: Text(issue!, style: type(14, color: ctx.accent)),
           ),
-        if (snapshots.isNotEmpty)
-          group('每日自动保存', snapshots)
-        else
-          _Section([
-            _BackupAction(
-              book.demo ? '现在是示例数据' : '暂无自动备份',
-              book.demo
-                  ? '个人账本可开启每日备份。'
-                  : prefs['backup'] == true
-                  ? '下一次记账后会自动保留。'
-                  : '开启自动备份后可在这里恢复。',
-              Icons.inventory_2_outlined,
-              null,
-            ),
-          ], title: '每日自动保存'),
+        if (snapshots.isNotEmpty) group('每日自动保存', snapshots),
         if (before.isNotEmpty) group('导入、恢复前留存', before),
         if (manual.isNotEmpty) group('手动保存', manual),
         _Button(
@@ -502,17 +492,128 @@ extension _Archive on _OverviewState {
           icon: Icons.add_rounded,
           fill: true,
         ),
-        if (points.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(
-              '轻点预览，长按删除。',
-              style: type(13, color: ctx.secondary),
-              textAlign: TextAlign.center,
-            ),
-          ),
       ];
     });
+  }
+
+  String matchLine(Entry e) =>
+      '${e.title}${e.isRefund ? " · 退款" : ""}  ·  ${visibleCash(e.raw.abs(), e.unit)}\n${stamp(dateAt(e.day))} ${e.time}  ·  ${book.nameOf(e.account)}';
+
+  Future<bool?> reviewMatch(Entry row, ReceiptMatch match) =>
+      serviceSheet<bool>(
+        (ctx) => watchPrivacy(
+          (ctx) => Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('这笔记过吗？', style: type(21, weight: strong)),
+                for (final pair in [('已有', match.entry), ('这次', row)]) ...[
+                  const SizedBox(height: 16),
+                  Text(pair.$1, style: type(13, color: ctx.secondary)),
+                  Text(matchLine(pair.$2), style: type(16, height: 1.55)),
+                ],
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _Button(
+                        '同一笔',
+                        () => Navigator.pop(ctx, false),
+                        fill: true,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _Button(
+                        '两笔都留',
+                        () => Navigator.pop(ctx, true),
+                        fill: true,
+                        primary: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Future<bool> reviewImports(StatementPreview batch) async {
+    final list = batch.conflicts;
+    if (list.isEmpty) return true;
+    final ok = await receiptPanel<bool>(
+      (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _ReceiptGrip(dismissible: true),
+            Text('核对 ${list.length} 笔相似流水', style: type(19, weight: strong)),
+            const SizedBox(height: 8),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: list.length,
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                separatorBuilder: (_, _) => const Divider(),
+                itemBuilder: (ctx, i) {
+                  final row = list[i];
+                  return StatefulBuilder(
+                    builder: (ctx, refresh) => watchPrivacy(
+                      (ctx) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              '第 ${row.number} 笔 · ${row.match.reason}',
+                              style: type(13, color: ctx.secondary),
+                            ),
+                            const SizedBox(height: 7),
+                            Text(
+                              '已有　${matchLine(row.match.entry)}',
+                              style: type(15, height: 1.45),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '导入　${matchLine(row.incoming)}',
+                              style: type(15, height: 1.45),
+                            ),
+                            const SizedBox(height: 12),
+                            SegmentedButton<bool>(
+                              segments: const [
+                                ButtonSegment(value: false, label: Text('同一笔')),
+                                ButtonSegment(value: true, label: Text('两笔都留')),
+                              ],
+                              selected: {row.keep},
+                              onSelectionChanged: (v) =>
+                                  refresh(() => row.keep = v.first),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+              child: _Button(
+                '继续预览',
+                () => Navigator.pop(ctx, true),
+                primary: true,
+                fill: true,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return false;
+    batch.resolve();
+    return true;
   }
 
   Future<void> importStatement() async {
@@ -524,72 +625,79 @@ extension _Archive on _OverviewState {
       final source = book, revision = source.revision;
       final batch = await previewStatement(source, text);
       if (!mounted) return;
+      final reviewed = batch.conflicts.isNotEmpty;
+      if (reviewed && !await reviewImports(batch)) return;
+      if (!mounted) return;
       final n = batch.entries.length;
-      if (n == 0) {
+      if (n == 0 && !reviewed) {
         notice('没有可追加的记录 · 疑似重复 ${batch.duplicates} · 跳过 ${batch.rejected}');
         return;
       }
       final ok = await archiveConfirm(
-        '追加到${book.demo ? '示例' : '个人'}账本？',
-        '新增 $n 笔 · 疑似重复 ${batch.duplicates} · 跳过 ${batch.rejected}\n'
-            '同名人民币账户会更新余额，${batch.unbound} 笔未绑定。可从本机备份撤回。',
-        '追加',
-        summary: watchPrivacy(
-          (ctx) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!hidden)
-                Text(
-                  '支出 ¥${decimal(batch.entries.sum(Flow.expense))} · 收入 ¥${decimal(batch.entries.sum(Flow.income))}',
-                  style: type(14, weight: strong),
-                ),
-              const SizedBox(height: 6),
-              SizedBox(
-                height: math.min(180.0, 60.0 * n),
-                child: ListView.builder(
-                  primary: false,
-                  itemCount: n,
-                  itemBuilder: (ctx, i) {
-                    final e = batch.entries[i];
-                    return SizedBox(
-                      height: 60,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '${stamp(dateAt(e.day))}  ${e.time} · ${batch.book.nameOf(e.account)}',
-                            style: type(12, color: ctx.secondary),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  e.title,
-                                  style: type(14),
+        n == 0 ? '记住本次核对？' : '追加到${book.demo ? '示例' : '个人'}账本？',
+        n == 0
+            ? '未新增流水。再次导入时跳过已核对的记录。'
+            : '新增 $n 笔 · 已跳过重复 ${batch.duplicates} · 跳过 ${batch.rejected}\n'
+                  '同名人民币账户会更新余额，${batch.unbound} 笔未绑定。可从本机备份撤回。',
+        n == 0 ? '保存' : '追加',
+        summary: n == 0
+            ? null
+            : watchPrivacy(
+                (ctx) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!hidden)
+                      Text(
+                        '支出 ¥${decimal(batch.entries.sum(Flow.expense))} · 收入 ¥${decimal(batch.entries.sum(Flow.income))}',
+                        style: type(14, weight: strong),
+                      ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: math.min(180.0, 60.0 * n),
+                      child: ListView.builder(
+                        primary: false,
+                        itemCount: n,
+                        itemBuilder: (ctx, i) {
+                          final e = batch.entries[i];
+                          return SizedBox(
+                            height: 60,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '${stamp(dateAt(e.day))}  ${e.time} · ${batch.book.nameOf(e.account)}',
+                                  style: type(12, color: ctx.secondary),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                              ),
-                              Text(
-                                hidden
-                                    ? '***'
-                                    : '${e.income ? '+' : '−'}¥${decimal(e.fen)}',
-                                style: type(14, weight: strong),
-                              ),
-                            ],
-                          ),
-                        ],
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        e.title,
+                                        style: type(14),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    Text(
+                                      hidden
+                                          ? '***'
+                                          : '${e.income ? '+' : '−'}¥${decimal(e.fen)}',
+                                      style: type(14, weight: strong),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
       );
       if (!mounted || !ok) return;
       if (source != book || revision != book.revision) {
@@ -616,108 +724,154 @@ extension _Archive on _OverviewState {
     }
   }
 
+  Future<void> _copyGuide() async {
+    bool copied;
+    try {
+      await Clipboard.setData(const ClipboardData(text: statementPrompt));
+      copied = true;
+    } on PlatformException {
+      copied = false;
+    } on MissingPluginException {
+      copied = false;
+    }
+    if (!mounted) return;
+    await serviceSheet<void>(
+      (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          serviceTitle(ctx.uiLabel(copied ? '整理提示词已复制' : '长按复制提示词')),
+          if (!copied)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: SelectableText(statementPrompt, style: type(14)),
+            ),
+          for (final row in const [
+            (LucideIcons.file_output, '导出原账单，删去敏感信息'),
+            (LucideIcons.messages_square, '把提示词和账单发给你的助手'),
+            (LucideIcons.file_down, '保存返回的 JSON，点「追加账单」'),
+            (LucideIcons.list_checks, '核对收支和重复项后再导入'),
+          ])
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+              child: Row(
+                children: [
+                  Icon(row.$1, color: ctx.link, size: 20),
+                  const SizedBox(width: 14),
+                  Expanded(child: Text(ctx.uiLabel(row.$2), style: type(15))),
+                ],
+              ),
+            ),
+          const SizedBox(height: 16),
+          _ReceiptAction(
+            ctx.uiLabel('知道了'),
+            () => Navigator.pop(ctx),
+            key: const Key('guide-done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _resetSample(BuildContext ctx) async {
+    final source = book, revision = source.revision, epoch = today;
+    if (!source.demo || widget.library == null) return;
+    final next = await Library.newSample(epoch);
+    if (mounted &&
+        ctx.mounted &&
+        ModalRoute.of(ctx)?.isCurrent == true &&
+        identical(source, book) &&
+        revision == source.revision &&
+        epoch == today) {
+      await reviewReplace(next, '重置');
+    }
+  }
+
+  Future<void> _fillSampleHistory(BuildContext ctx) async {
+    final lib = widget.library, source = book;
+    final english = ctx.english;
+    if (lib == null || !source.canFillSampleHistory) return;
+    final revision = source.revision;
+    if (!await archiveConfirm(
+          english ? 'Add earlier sample entries?' : '补全往年示例？',
+          english
+              ? 'Only empty months from Jan 2024 to Jun 2026. Existing entries and balances stay unchanged.'
+              : '只补充 2024 年 1 月至 2026 年 6 月的空白月份。已有流水和余额不变。',
+          english ? 'Add' : '补全',
+        ) ||
+        !mounted ||
+        !ctx.mounted) {
+      return;
+    }
+    if (!identical(lib.book, source) || source.revision != revision) {
+      notice('账本已更新，请重新预览');
+      return;
+    }
+    final done = await lib.fillSampleHistory();
+    if (!mounted) return;
+    if (!done) {
+      notice('未能写入，原账本已保留');
+      return;
+    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    widget.restart();
+  }
+
   Future<void> backupPage() => preferenceScreen(
     '数据与备份',
     (ctx, refresh) => [
-      _Section([
-        _BackupAction(
+      _Section.preferences([
+        _ServiceRow('本机备份', localBackups, icon: LucideIcons.archive),
+        _ServiceRow(
           '导出数据',
-          '导出未加密的 Ledger JSON。换机或卸载前请妥善留存。',
-          Icons.file_upload_outlined,
           exportBook,
+          icon: LucideIcons.file_output,
+          value: 'JSON · 未加密',
         ),
-        _BackupAction(
+        _ServiceRow(
           '导入数据',
-          '支持 Ledger 和存根 v4 明文备份，预览后替换。',
-          Icons.file_download_outlined,
           () => restoreBook(),
+          icon: LucideIcons.file_input,
+          value: '从备份恢复',
         ),
-        _BackupAction(
+      ], title: '备份与恢复'),
+      _Section.preferences([
+        _ServiceRow('图片识别', scanReceipt, icon: Icons.image_search_rounded),
+        _ServiceRow(
           '追加账单',
-          '人民币收支 · CSV / JSON · 预览查重',
-          Icons.playlist_add_rounded,
           importStatement,
+          icon: LucideIcons.list_plus,
+          value: 'CSV / JSON',
         ),
-        _BackupAction(
-          '复制整理提示词',
-          '交给自己的助手转换账单格式',
-          LucideIcons.clipboard_list,
-          () async {
-            await Clipboard.setData(const ClipboardData(text: statementPrompt));
-            if (mounted) notice('已复制');
-          },
-        ),
-        _BackupAction(
-          '本机备份',
-          '按日留存，或回到导入前。',
-          Icons.inventory_2_outlined,
-          localBackups,
-        ),
-      ]),
-      _Section([
-        _BackupAction(
+        _ServiceRow('复制整理提示词', _copyGuide, icon: LucideIcons.clipboard_list),
+      ], title: '账单导入'),
+      _Section.preferences([
+        _ServiceRow(
           book.demo ? '使用个人账本' : '查看示例账本',
-          '示例和个人账本分开保存',
-          Icons.swap_horiz_rounded,
           switchBook,
+          icon: LucideIcons.arrow_left_right,
         ),
+        if (widget.library != null && book.canFillSampleHistory)
+          _ServiceRow(
+            ctx.english ? 'Add earlier samples' : '补全往年示例',
+            () => _fillSampleHistory(ctx),
+            icon: LucideIcons.calendar_days,
+            key: const Key('add-sample-history'),
+          ),
       ]),
       if (book.demo)
         Center(
           child: TextButton(
-            onPressed: () => reviewReplace(LedgerBook.showcase(), '重置'),
+            onPressed: () => _resetSample(ctx),
             child: Text('重置示例账本', style: type(14, color: ctx.secondary)),
           ),
         ),
     ],
-  );
-}
-
-class _BackupAction extends StatelessWidget {
-  const _BackupAction(this.title, this.detail, this.icon, this.tap);
-  final String title, detail;
-  final IconData icon;
-  final VoidCallback? tap;
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: tap != null,
-    child: GestureDetector(
-      onTap: tap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 13, 14),
-        child: Row(
-          children: [
-            Icon(icon, size: 24, color: context.text),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: type(16.5, weight: semibold, color: context.text),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    detail,
-                    style: type(13.5, height: 1.43, color: context.secondary),
-                  ),
-                ],
-              ),
-            ),
-            if (tap != null) ...[
-              const SizedBox(width: 9),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 21,
-                color: context.secondary,
-              ),
-            ],
-          ],
-        ),
-      ),
-    ),
+    help: const [
+      ('本机备份', '用于撤回近期更改。换机或卸载前，请另行导出。'),
+      ('导入数据', '从完整备份恢复，确认后会替换当前账本。'),
+      ('追加账单', '把 CSV 或 JSON 流水加入当前账本。格式不符时，可复制整理提示词。'),
+    ],
   );
 }
 

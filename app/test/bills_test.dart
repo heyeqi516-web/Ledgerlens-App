@@ -59,7 +59,7 @@ void main() {
     '18 active bills, post one, pause and resume preserve the paid occurrence',
     (t) async {
       final b = await start(t, '周期账单');
-      expect(find.textContaining('18 个在扣'), findsOneWidget);
+      expect(find.text('月均固定支出 · 18 项'), findsOneWidget);
       expect(find.textContaining('22,870.49'), findsOneWidget);
       final p = b.plans.values.firstWhere((p) => p.title == '1Password 个人');
       final first = b.nextDue(p)!;
@@ -76,6 +76,108 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+  testWidgets(
+    'the report and bill list count only fixed plans with charges in the next 12 full months',
+    (t) async {
+      await boot(t, classic: true, night: true, size: const Size(336, 720));
+      final dynamic owner = t.state(find.byType(Overview));
+      final book = LedgerBook.blank(demo: true)
+        ..add(
+          const Entry(
+            1,
+            '11:00',
+            '月费',
+            1200,
+            Kind.cloud,
+            account: '',
+            flow: Flow.planned,
+            repeat: Repeat.monthly,
+            limit: 3,
+          ),
+        )
+        ..add(
+          const Entry(
+            1,
+            '12:00',
+            '本月结束',
+            9999,
+            Kind.home,
+            account: '',
+            flow: Flow.planned,
+            repeat: Repeat.monthly,
+            limit: 1,
+          ),
+        )
+        ..add(
+          const Entry(
+            5,
+            '13:00',
+            '单次付款',
+            7000,
+            Kind.food,
+            account: '',
+            flow: Flow.planned,
+          ),
+        );
+      owner.change(() => owner.book = book);
+      await t.pumpAndSettle();
+      await hit(t, by('tab-3'));
+      final summary = by('classic-recurring');
+      await t.drag(by('classic-summary'), const Offset(0, -320));
+      await t.pumpAndSettle();
+      await Scrollable.ensureVisible(t.element(summary), alignment: .5);
+      await t.pumpAndSettle();
+      // December itself is excluded. January and February have a ¥12 charge.
+      expect(
+        find.descendant(of: summary, matching: find.text('固定支出 · 1 项')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: summary, matching: find.text('月均 ¥2.00')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: summary, matching: find.text('下月起 12 个月约 ¥24.00')),
+        findsOneWidget,
+      );
+      await hit(t, summary);
+      expect(find.text('月均固定支出 · 1 项'), findsOneWidget);
+      expect(t.widget<Amount>(by('bill-monthly-average')).fen, 200);
+      expect(find.text('下月起 12 个月约 ¥24.00'), findsOneWidget);
+      expect(find.text('待扣'), findsOneWidget);
+      expect(find.text('单次付款'), findsOneWidget);
+      expect(find.text('本月结束'), findsOneWidget);
+      await pop(t);
+      owner.change(() {
+        book.rates.remove('BTC');
+        book.add(
+          const Entry(
+            1,
+            '15:00',
+            '未折算月费',
+            0,
+            Kind.cloud,
+            account: '',
+            flow: Flow.planned,
+            repeat: Repeat.monthly,
+            unit: 'BTC',
+            nativeAmount: 1,
+          ),
+        );
+      });
+      await t.pumpAndSettle();
+      expect(
+        find.descendant(of: summary, matching: find.text('部分账单缺少汇率')),
+        findsOneWidget,
+      );
+      await hit(t, summary);
+      expect(find.text('月均固定支出 · 2 项'), findsOneWidget);
+      expect(by('bill-monthly-average'), findsNothing);
+      expect(find.text('下月起 12 个月 · 部分账单缺少汇率'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'game 6 yuan prefill, return, 30-day membership subscription on a narrow dark display',
     (t) async {
@@ -129,12 +231,15 @@ void main() {
       await hit(t, by('bill-amount'));
       await hit(t, by('amount-8'));
       await hit(t, find.text('完成'));
+      expect(find.text('按天重复'), findsNothing);
+      await hit(t, by('bill-cycle-toggle'));
       await hit(t, find.text('按天重复'));
       await hit(t, by('interval-清空'));
       await hit(t, by('interval-1'));
       await hit(t, by('interval-7'));
       expect(find.textContaining('1月15日'), findsOneWidget);
       await hit(t, find.text('完成'));
+      await hit(t, by('bill-cycle-toggle'));
       await hit(t, find.text('每 17 天'));
       await hit(t, by('interval-9'));
       await pop(t);
@@ -176,7 +281,7 @@ void main() {
     t,
   ) async {
     final b = await start(t, '别人欠我', narrow: true);
-    await hit(t, find.text('有人欠你钱？'));
+    await hit(t, find.text('记一笔应收'));
     await hit(t, find.text('以前借出的'));
     await t.enterText(by('debt-name'), '晓梨');
     await hit(t, by('debt-amount'));

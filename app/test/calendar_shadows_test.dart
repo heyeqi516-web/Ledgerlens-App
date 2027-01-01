@@ -53,10 +53,13 @@ Future<void> _check(
   required double alpha,
   required double drop,
   double? side,
+  bool hollow = false,
 }) async {
   final dock = key.startsWith('dock');
   final found = dock
-      ? find.ancestor(of: _key(key), matching: find.byType(CustomPaint)).first
+      ? find
+            .ancestor(of: _key(key), matching: _key('dock-shadow-surface'))
+            .first
       : find
             .descendant(of: _key(key), matching: find.byType(CustomPaint))
             .first;
@@ -71,6 +74,15 @@ Future<void> _check(
         );
   await t.runAsync(() async {
     final original = await _render(size, (canvas) {
+      if (hollow) {
+        // Only the exterior of a transmitting surface casts a shadow.
+        canvas.clipPath(
+          Path()
+            ..fillType = PathFillType.evenOdd
+            ..addRect(shape.inflate(100))
+            ..addRRect(RRect.fromRectAndRadius(shape, Radius.circular(radius))),
+        );
+      }
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           shape.shift(Offset(0, drop)),
@@ -100,6 +112,16 @@ Future<void> _check(
       (canvas) => painter.paint(canvas, size),
     );
     final width = ((size.width + 2 * _pad) * _density).ceil();
+    if (hollow) {
+      final center =
+          ((shape.center.dy + _pad) * _density).floor() * width +
+          ((shape.center.dx + _pad) * _density).floor();
+      expect(
+        prepared.getUint8(4 * center + 3),
+        0,
+        reason: 'No interior shadow',
+      );
+    }
     var worst = 0, strongest = 0;
     for (var i = 3; i < original.lengthInBytes; i += 4) {
       // A date also paints its plate, underline and a possible marker.
@@ -147,6 +169,7 @@ void main() {
                   ? .12
                   : .19,
               drop: 7,
+              hollow: glass,
             );
           }
         }

@@ -88,15 +88,16 @@ void main() {
       expect(find.byType(TextFormField), findsOneWidget);
       expect(find.text('日期与周期'), findsNothing);
       expect(t.getRect(keypad), rect);
-      await _readTap(t, '展开备注与日期周期');
-      expect(find.text('日期与周期'), findsOneWidget);
+      await _readTap(t, '展开备注');
+      expect(find.text('日期与周期'), findsNothing);
       await t.enterText(find.byType(TextFormField).last, '旅程补记');
-      await tap(t, '日期与周期');
-      expect(find.text('发生时间'), findsOneWidget);
-      expect(find.text('记为计划'), findsOneWidget);
       await tap(t, '完成');
       expect(find.text('旅程补记'), findsOneWidget);
-      await tap(t, '完成');
+      await tap(t, const Key('entry-date'));
+      expect(find.text('日期与周期'), findsOneWidget);
+      await _readTap(t, RegExp('^周期与计划，'));
+      expect(find.text('记为计划'), findsOneWidget);
+      await tap(t, const Key('date-confirm'));
       expect(find.text('旅程补记'), findsOneWidget);
       await tap(t, const Key('key-再记'));
       final entry = book.records.values.singleWhere(
@@ -149,6 +150,12 @@ void main() {
       final note = _by('entry-note');
       await t.ensureVisible(note);
       await t.pumpAndSettle();
+      final hint = find.descendant(of: note, matching: find.text('备注'));
+      expect(
+        t.getCenter(hint).dy,
+        closeTo(t.getCenter(_by('entry-date')).dy, 2),
+      );
+      expect(t.getSize(note).height, greaterThanOrEqualTo(48));
       final empty = t.getSemantics(note);
       expect(empty.flagsCollection.isTextField, isTrue);
       expect((empty.label + empty.hint).trim(), '备注');
@@ -157,10 +164,17 @@ void main() {
       await t.enterText(note, '地铁与公交换乘');
       await t.pumpAndSettle();
       expect(t.getBottomRight(note).dy, lessThanOrEqualTo(532 - 255));
+      expect(t.getSize(note).width, greaterThan(170));
+      expect(_by('entry-account'), findsNothing);
       final input = t.getSemantics(note);
       expect(input.flagsCollection.isTextField, isTrue);
       expect(input.label, '备注');
       expect(input.value, '地铁与公交换乘');
+      await t.tap(_by('entry-note-collapse'));
+      await t.pumpAndSettle();
+      expect(_by('entry-account'), findsOneWidget);
+      expect(_by('entry-date'), findsOneWidget);
+      expect(find.text('地铁与公交换乘'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );
@@ -258,7 +272,9 @@ void main() {
       await t.pumpAndSettle();
       final card = RegExp('^Plasma 卡\\n');
       await _readTap(t, card);
-      expect(_by('peel-Plasma 卡'), findsOneWidget);
+      final dynamic selected = t.state(find.byType(Overview));
+      expect(selected.account, 'Plasma 卡');
+      expect(find.text('调余额'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );

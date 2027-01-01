@@ -41,7 +41,7 @@ extension _ClassicDaySheet on _OverviewState {
             ? cached.items(d)
             : _ticketItems(book, d);
         int posted = 0, unpriced = 0;
-        bool estimated = false;
+        bool estimated = false, refunded = false;
         final expenses = FenTotal(), income = FenTotal();
         final groups = <Flow, Entries>{};
         for (final e in rows) {
@@ -50,6 +50,7 @@ extension _ClassicDaySheet on _OverviewState {
             continue;
           }
           posted++;
+          if (e.isRefund) refunded = true;
           if (e.flow == Flow.expense) expenses.add(e, reporting: book);
           if (e.flow == Flow.income) income.add(e, reporting: book);
           if (!hidden && e.counts && book.missingPosted(e)) unpriced++;
@@ -60,11 +61,15 @@ extension _ClassicDaySheet on _OverviewState {
         final mixed = posted > 0 && pending > 0;
         final scheduledOnly = posted == 0 && pending > 0;
         String value(int n) => hidden ? '••••' : book.displayUnits(n);
+        final totals = [
+          if (paid != 0 || refunded)
+            '${refunded ? '净支出' : '支出'} ${value(paid)}',
+          if (earned > 0) '收入 ${value(earned)}',
+        ];
         final summary = [
           if (mixed) '已记账 $posted 笔' else if (!scheduledOnly) '$posted 笔',
           if (pending > 0) '待记账 $pending 笔',
-          if (!mixed && paid > 0) '支出 ${value(paid)}',
-          if (!mixed && earned > 0) '收入 ${value(earned)}',
+          if (!mixed) ...totals,
           if (unpriced > 0) '$unpriced 笔未折合',
           if (estimated) '部分旧账按现价估算',
         ].join(' · ');
@@ -74,32 +79,10 @@ extension _ClassicDaySheet on _OverviewState {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: fitText(
-                      stampLabel,
-                      type(19, weight: strong),
-                      alignment: Alignment.centerLeft,
-                    ),
-                  ),
-                  if (paid > 0 || earned > 0) ...[
-                    const SizedBox(width: 8),
-                    Flexible(
-                      flex: 4,
-                      child: fitText(
-                        paid > 0 ? value(paid) : '+${value(earned)}',
-                        type(
-                          17,
-                          weight: strong,
-                          color: paid > 0 ? ctx.text : ctx.positive,
-                        ),
-                        alignment: Alignment.centerRight,
-                      ),
-                    ),
-                  ],
-                ],
+              fitText(
+                stampLabel,
+                type(19, weight: strong),
+                alignment: Alignment.centerLeft,
               ),
               const SizedBox(height: 6),
               Text(
@@ -107,13 +90,17 @@ extension _ClassicDaySheet on _OverviewState {
                 key: const Key('day-count'),
                 style: type(13.5, color: ctx.secondary),
               ),
+              if (mixed && totals.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(totals.join(' · '), style: type(14, weight: semibold)),
+              ],
             ],
           ),
         );
         Widget section(String name) => Padding(
           padding: const EdgeInsets.fromLTRB(22, 10, 20, 3),
           child: Text(
-            name,
+            ctx.uiLabel(name),
             style: type(14, weight: strong, color: ctx.secondary),
           ),
         );
@@ -149,7 +136,7 @@ extension _ClassicDaySheet on _OverviewState {
             : <Object>[
                 if (mixed) ...['已记账', ...rows.where((e) => !e.planned)],
                 for (final (intent, label) in const [
-                  (Flow.expense, '待扣账单'),
+                  (Flow.expense, '周期账单'),
                   (Flow.income, '待收账单'),
                   (Flow.transfer, '待转账'),
                 ])

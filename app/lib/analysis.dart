@@ -23,6 +23,21 @@ typedef TrendBin = ({
   int due,
 });
 
+/// Shared by overview and desktop. A month budget follows the calendar,
+/// independently of the optional payday anchor in reports.
+enum BudgetCycle {
+  week,
+  month;
+
+  static const preference = 'budget.focus';
+  static BudgetCycle read(Json preferences) =>
+      preferences[preference] == week.name ? week : month;
+  int limit(LedgerBook book) => this == week ? book.weekBudget : book.budget;
+  DaySpan span(LedgerBook book, int day) => this == week
+      ? book.rangeFor(Period.week, anchor: day)
+      : Period.month.at(day);
+}
+
 class BudgetStatus {
   const BudgetStatus(this.limit, this.spent, this.span);
   final int limit, spent;
@@ -33,7 +48,7 @@ class BudgetStatus {
   int? get perDay => !enabled || span.end < 0
       ? null
       : (math.max(0, left) / (span.end - math.max(0, span.start) + 1)).round();
-  double get ratio => enabled ? spent / limit : 0;
+  double get ratio => enabled ? math.max(0, spent) / limit : 0;
 }
 
 extension Analysis on LedgerBook {
@@ -134,13 +149,24 @@ extension Analysis on LedgerBook {
     ];
   }
 
-  List<Comparison> changes(Entries rows, Entries prior, {bool posted = false}) {
+  /// An analysis of the change in total spending needs both periods.
+  /// Current-period lists, by contrast, should never link to an empty group.
+  List<Comparison> changes(
+    Entries rows,
+    Entries prior, {
+    bool posted = false,
+    bool includePreviousOnly = false,
+  }) {
     final old = {
       for (final g in groupSpending(prior, rootLabel, posted: posted))
         g.label: g,
     };
+    final current = groupSpending(rows, rootLabel, posted: posted);
+    final present = includePreviousOnly
+        ? {for (final g in current) g.label}
+        : const <String>{};
     final result = <Comparison>[
-      for (final g in groupSpending(rows, rootLabel, posted: posted))
+      for (final g in current)
         (
           label: g.label,
           current: g.sum,
@@ -148,6 +174,16 @@ extension Analysis on LedgerBook {
           rows: g.rows,
           before: old[g.label]?.rows ?? [],
         ),
+      if (includePreviousOnly)
+        for (final g in old.values)
+          if (!present.contains(g.label))
+            (
+              label: g.label,
+              current: 0,
+              previous: g.sum,
+              rows: <Entry>[],
+              before: g.rows,
+            ),
     ];
     result.sort(
       (a, b) => (b.current - b.previous).compareTo(a.current - a.previous),

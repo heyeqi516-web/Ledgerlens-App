@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="240dp" android:height="124dp"
+    android:width="192dp" android:height="99.2dp"
     android:viewportWidth="240" android:viewportHeight="124">
     <path android:fillColor="@color/ledger_widget_paper"
         android:pathData="M20,2H172C172,10 184,10 184,2H219Q238,2 238,21V103Q238,122 219,122H184C184,114 172,114 172,122H20Q2,122 2,103V21Q2,2 20,2Z"/>
@@ -8,7 +8,7 @@
         android:pathData="M178,8Q184,8 184,2H219Q238,2 238,21V103Q238,122 219,122H184Q184,116 178,116Z"/>
     <path android:fillColor="#666B6770"
         android:pathData="M177.5,14h1v4h-1ZM177.5,22h1v4h-1ZM177.5,30h1v4h-1ZM177.5,38h1v4h-1ZM177.5,46h1v4h-1ZM177.5,54h1v4h-1ZM177.5,62h1v4h-1ZM177.5,70h1v4h-1ZM177.5,78h1v4h-1ZM177.5,86h1v4h-1ZM177.5,94h1v4h-1ZM177.5,102h1v4h-1Z"/>
-    <path android:fillColor="@color/ledger_widget_red"
+    <path android:fillColor="#3569CB"
         android:pathData="M208,44A18,18 0,1 0,208 80A18,18 0,1 0,208 44Z"/>
     <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.6" android:strokeLineCap="round"
         android:pathData="M201,62H215M208,55V69"/>

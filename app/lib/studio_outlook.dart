@@ -25,79 +25,96 @@ class _CashPreview extends StatelessWidget {
     required this.card,
     required this.path,
     required this.masked,
+    required this.end,
   });
   final _OverviewState host;
   final Account card;
   final Forecast path;
   final bool masked;
+  final int end;
+
   @override
   Widget build(BuildContext context) {
-    final issue = path.firstShortage;
+    if (host.hidden || !card.track) return const SizedBox.shrink();
+    final en = context.english;
+    final title = en ? 'Balance outlook' : '余额推演';
+    final issue = card.type.debtLike ? null : path.firstShortage;
+    final risk = issue != null && !masked;
+    final until = en
+        ? MaterialLocalizations.of(context).formatShortDate(dateAt(end))
+        : shortDate(dateAt(end));
+    final changes = path.steps.isNotEmpty;
     final muted = context.secondary;
-    final warn = _outlookWarn(context);
+    final start = !changes
+        ? (en ? 'No plans' : '暂无计划')
+        : masked
+        ? (en ? '${path.steps.length} planned' : '${path.steps.length} 笔计划')
+        : risk
+        ? (en
+              ? 'Low · ${MaterialLocalizations.of(context).formatShortDate(dateAt(issue))}'
+              : '${issue == 0 ? '今天' : _shortDay(issue)}不足')
+        : '${en ? 'Now' : '现在'}  ${cash(path.initial, card.unit)}';
+    final finish = masked
+        ? '••••'
+        : risk
+        ? '${en ? 'Gap' : '最多差'}  ${cash(path.gap, card.unit)}'
+        : '${en ? 'Est.' : '预计'}  ${cash(path.finalBalance, card.unit)}';
     return GestureDetector(
       key: const Key('forecast'),
       behavior: HitTestBehavior.opaque,
-      onTap: masked ? null : () => host.cashView(card: card),
+      onTap: () => host.forecastPage(card),
       child: _BillBlock(
         [
           Row(
             children: [
               Expanded(
                 child: fitText(
-                  '30 天后',
-                  type(14, color: muted, weight: semibold),
+                  title,
+                  type(15.5, weight: strong),
                   alignment: Alignment.centerLeft,
                 ),
               ),
-              Flexible(
-                flex: 2,
+              const SizedBox(width: 6),
+              if (masked) ...[
+                Icon(Icons.lock_outline_rounded, color: muted, size: 15),
+                const SizedBox(width: 5),
+              ],
+              Expanded(
                 child: fitText(
-                  masked ? '••••' : cash(path.finalBalance, card.unit),
-                  type(19, color: context.text, weight: strong),
+                  en ? 'To $until' : '至 $until',
+                  type(13, color: muted),
                   alignment: Alignment.centerRight,
                 ),
               ),
-              if (!masked)
-                Icon(Icons.chevron_right_rounded, color: muted, size: 19),
+              Icon(Icons.chevron_right_rounded, color: muted, size: 18),
             ],
           ),
-          if (!masked && path.steps.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 9),
-              child: SizedBox(
-                height: 70,
-                width: double.infinity,
-                child: CustomPaint(
-                  painter: _CashCurve(
-                    _BalanceScale(path, 30),
-                    context.link,
-                    warn,
-                    context.text,
-                    null,
-                  ),
+          if (changes)
+            _WalletTrace(path, end, masked: masked, credit: card.type.debtLike)
+          else
+            const SizedBox(height: 9),
+          Row(
+            children: [
+              Expanded(
+                child: fitText(
+                  start,
+                  type(13, color: risk ? _outlookWarn(context) : muted),
+                  alignment: Alignment.centerLeft,
                 ),
               ),
-            ),
-          if (masked || path.steps.isEmpty) const SizedBox(height: 9),
-          fitText(
-            masked
-                ? '揭膜后查看余额推演'
-                : issue != null
-                ? '${issue < 0
-                      ? '逾期'
-                      : issue == 0
-                      ? '今天'
-                      : shortDate(dateAt(issue))}余额不足  ·  最多差 ${cash(path.gap, card.unit)}'
-                : path.steps.isEmpty
-                ? '没有待入账的计划'
-                : '${path.steps.length} 笔计划  ·  最低 ${cash(path.minimum, card.unit)}',
-            type(
-              13.5,
-              color: issue == null || masked ? muted : warn,
-              weight: semibold,
-            ),
-            alignment: Alignment.centerLeft,
+              const SizedBox(width: 10),
+              Expanded(
+                child: fitText(
+                  finish,
+                  type(
+                    15.5,
+                    color: risk ? _outlookWarn(context) : context.text,
+                    weight: strong,
+                  ),
+                  alignment: Alignment.centerRight,
+                ),
+              ),
+            ],
           ),
         ],
         rules: false,
@@ -106,6 +123,54 @@ class _CashPreview extends StatelessWidget {
       ),
     );
   }
+}
+
+// In film mode pass only changes to the painter. Translating every point by
+// the same amount must produce the same plot, with no balance or zero line.
+class _WalletTrace extends StatelessWidget {
+  const _WalletTrace(
+    this.path,
+    this.end, {
+    required this.masked,
+    required this.credit,
+    this.detail = false,
+  });
+  final Forecast path;
+  final int end;
+  final bool masked, credit, detail;
+
+  Forecast get relative => Forecast(
+    0,
+    path.finalBalance - path.initial,
+    path.minimum - path.initial,
+    path.lowDay,
+    null,
+    [
+      for (final step in path.steps)
+        (entry: step.entry, balance: step.balance - path.initial),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: ExcludeSemantics(
+      child: RepaintBoundary(
+        child: CustomPaint(
+          key: Key(masked ? 'forecast-relative' : 'forecast-curve'),
+          size: Size(double.infinity, detail ? 104 : 66),
+          painter: _CashCurve(
+            _BalanceScale(masked ? relative : path, end),
+            context.link,
+            credit || masked ? context.link : _outlookWarn(context),
+            context.text,
+            null,
+            relative: masked,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 Color _outlookWarn(BuildContext c) =>
@@ -529,6 +594,14 @@ class _CashPageState extends State<_CashPage> {
               money(a, forecast.finalBalance),
               leading: true,
             ),
+            if (safe && !host.hidden && forecast.steps.isNotEmpty)
+              _WalletTrace(
+                forecast,
+                model.end,
+                masked: true,
+                credit: a.type.debtLike,
+                detail: true,
+              ),
             if (!safe && forecast.steps.isNotEmpty)
               _CashGraph(
                 key: ValueKey((forecast, unit)),
@@ -559,7 +632,7 @@ class _CashPageState extends State<_CashPage> {
             ],
             if (!host.hidden && shield(a)) ...[
               const SizedBox(height: 9),
-              Text('在钱包揭开卡膜可查看金额', style: type(13, color: context.secondary)),
+              Text('揭膜后显示金额', style: type(13, color: context.secondary)),
             ],
             if (risk) ...[
               const SizedBox(height: 18),
@@ -891,7 +964,13 @@ class _CashGraphState extends State<_CashGraph> {
                     flex: 2,
                     child: fitText(
                       cash(selected.balance, widget.unit),
-                      type(14.5, color: context.link, weight: strong),
+                      type(
+                        14.5,
+                        color: selected.balance < 0 && !widget.credit
+                            ? _outlookWarn(context)
+                            : context.link,
+                        weight: strong,
+                      ),
                       alignment: Alignment.centerRight,
                     ),
                   ),
@@ -916,8 +995,10 @@ class _CashCurve extends CustomPainter {
     this.tone,
     this.negative,
     this.ink,
-    this.selection,
-  );
+    this.selection, {
+    this.relative = false,
+  });
+  final bool relative;
   final _BalanceScale scale;
   final Color tone, negative, ink;
   final int? selection;
@@ -936,7 +1017,7 @@ class _CashCurve extends CustomPainter {
       level = p.dy;
     }
     line.lineTo(size.width - 1, level);
-    final zero = scale.path.minimum >= 0
+    final zero = relative || scale.path.minimum >= 0
         ? size.height
         : scale.high <= 0
         ? 0.0
@@ -987,6 +1068,19 @@ class _CashCurve extends CustomPainter {
 
     trace(tone, 0, zero);
     trace(negative, zero, size.height);
+    if (selection == null && points.isNotEmpty) {
+      final firstLow = relative || scale.path.initial < 0
+          ? -1
+          : scale.path.steps.indexWhere((v) => v.balance < 0);
+      final point = firstLow < 0 ? points.last : points[firstLow];
+      final ink = point.dy > zero ? negative : tone;
+      canvas.drawCircle(
+        point,
+        5.5,
+        Paint()..color = ink.withValues(alpha: .20),
+      );
+      canvas.drawCircle(point, 3, Paint()..color = ink);
+    }
     if (selection case final int at) {
       if (points.length < 42) {
         for (final pt in points) {
@@ -1013,5 +1107,6 @@ class _CashCurve extends CustomPainter {
       old.tone != tone ||
       old.ink != ink ||
       old.negative != negative ||
+      old.relative != relative ||
       old.selection != selection;
 }

@@ -1,15 +1,39 @@
 <resources>
-    <string name="ledger_app_name">Ledgerlens</string>
+    <string name="ledger_app_name" translatable="false">Ledgerlens</string>
     <string name="ledger_widget_today">今日小票</string>
     <string name="ledger_widget_month">本月收支</string>
-    <string name="ledger_widget_today_hint">查看今天的支出和收入，轻点加号记一笔。</string>
-    <string name="ledger_widget_month_hint">查看本月收支与预算，点按打开报告。</string>
+    <string name="ledger_widget_today_hint">查看今日收支，快速记账</string>
+    <string name="ledger_widget_month_hint">查看本月收支</string>
     <string name="ledger_widget_add">记一笔</string>
-    <string name="ledger_widget_private">••••</string>
+    <string name="ledger_widget_private" translatable="false">••••</string>
     <string name="ledger_widget_income">收入　••••</string>
     <color name="ledger_widget_ink">#29262B</color>
     <color name="ledger_widget_paper">#FFFEFA</color>
     <color name="ledger_widget_stub">#F3EDE4</color>
     <color name="ledger_widget_green">#006B5D</color>
-    <color name="ledger_widget_red">#CC3D2C</color>
+    <string name="ledger_widget_quick">记一笔</string>
+    <string name="ledger_widget_quick_hint">打开记账</string>
+    <string name="ledger_widget_budget">可用预算</string>
+    <string name="ledger_widget_budget_hint">查看本周或本月剩余预算</string>
+    <style name="LedgerWidgetLabelBase">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <!-- Android 7 gets the final per-cell sizes from HomeWidgets. -->
+    <style name="LedgerWidgetLabel" parent="LedgerWidgetLabelBase" />
+    <style name="LedgerWidgetAmountBase" parent="LedgerWidgetLabel">
+        <item name="android:layout_weight">1.85</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">24sp</item>
+    </style>
+    <style name="LedgerWidgetAmount" parent="LedgerWidgetAmountBase" />
 </resources>

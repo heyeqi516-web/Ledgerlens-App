@@ -27,10 +27,16 @@ class _GridHeading extends StatelessWidget {
               raised: true,
             ),
             Expanded(
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                style: type(20, weight: strong, color: context.text),
+              child: Semantics(
+                header: true,
+                hint: hint
+                    ? (context.english ? 'Hold and drag to reorder' : '长按拖动排序')
+                    : null,
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: type(20, weight: strong, color: context.text),
+                ),
               ),
             ),
             ActionIcon(
@@ -43,22 +49,33 @@ class _GridHeading extends StatelessWidget {
             ),
           ],
         ),
-        if (hint) ...[
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              if (filter != null) Flexible(child: filter!),
-              if (filter != null) const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  '长按拖动排序',
-                  textAlign: filter == null ? TextAlign.center : TextAlign.end,
-                  style: type(13, color: context.secondary),
-                ),
-              ),
-            ],
-          ),
-        ],
+        if (filter != null) ...[const SizedBox(height: 10), filter!],
+      ],
+    ),
+  );
+}
+
+// The whole tile remains draggable. This grip adds no extra tap target.
+class _OrderGrip extends StatelessWidget {
+  const _OrderGrip();
+  @override
+  Widget build(BuildContext context) =>
+      Icon(Icons.drag_handle_rounded, size: 16, color: context.secondary);
+}
+
+class _OrderCaption extends StatelessWidget {
+  const _OrderCaption(this.text, this.size, {required this.sortable});
+  final String text;
+  final double size;
+  final bool sortable;
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(text, style: type(size, color: context.secondary)),
+        if (sortable) ...[const SizedBox(width: 4), const _OrderGrip()],
       ],
     ),
   );

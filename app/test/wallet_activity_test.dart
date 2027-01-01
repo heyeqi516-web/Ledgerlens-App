@@ -28,6 +28,7 @@ void main() {
     t,
   ) async {
     await boot(t, classic: true, size: const Size(360, 856));
+    (t.state(find.byType(Overview)) as dynamic).prefs['film'] = true;
     await tap(t, 4);
     await t.tapAt(t.getTopLeft(k('bank-1')) + const Offset(34, 22));
     await t.pumpAndSettle();
@@ -132,6 +133,7 @@ void main() {
     'a pass without a balance has a peelable native total and one accessible next card',
     (t) async {
       await boot(t, classic: true, size: const Size(360, 745));
+      (t.state(find.byType(Overview)) as dynamic).prefs['film'] = true;
       await tap(t, 4);
       await t.tapAt(t.getTopLeft(k('bank-5')) + const Offset(74, 24));
       await t.pumpAndSettle();

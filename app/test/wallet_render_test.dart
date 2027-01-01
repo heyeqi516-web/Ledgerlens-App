@@ -22,6 +22,7 @@ dynamic _owner(WidgetTester t) => t.state(find.byType(Overview));
 
 Future<void> _open(WidgetTester t, {bool compact = false}) async {
   await boot(t, classic: true, night: compact);
+  _owner(t).prefs['film'] = true;
   final ratio = compact ? 1.0 : 3.25;
   t.view.devicePixelRatio = ratio;
   t.view.physicalSize = compact ? const Size(320, 650) : const Size(1280, 2772);
@@ -114,7 +115,7 @@ Future<({int pixels, int left, int top, int bottom})> _ink(
 void main() {
   for (final studio in [false, true]) {
     testWidgets(
-      'pass follows the hand, cancellation restores it, slow release respects variant (G=$studio)',
+      'pass follows the hand and a deliberate slow swipe changes cards (G=$studio)',
       (t) async {
         if (studio) {
           await bootStudio(t);
@@ -150,12 +151,309 @@ void main() {
           const Duration(milliseconds: 700),
         );
         await t.pumpAndSettle();
-        expect(o.account, cards[studio ? 3 : 2].id);
+        expect(o.account, cards[3].id);
         expect(t.takeException(), isNull);
       },
     );
   }
   setUp(() => setBookDay(sampleDay));
+
+  testWidgets(
+    'the face, bottom and previous film hit box all collapse the card',
+    (t) async {
+      await _open(t);
+      final dynamic owner = _owner(t);
+      final cards = (owner.book as LedgerBook).usable;
+      for (final p in const [
+        Offset(.5, .45),
+        Offset(.7, .54),
+        Offset(.8, .87),
+        Offset(.18, .62),
+      ]) {
+        await _show(t, 2);
+        final rect = t.getRect(_bank(2));
+        expect(owner.account, cards[2].id);
+        await t.tapAt(
+          rect.topLeft + Offset(rect.width * p.dx, rect.height * p.dy),
+        );
+        await t.pumpAndSettle();
+        expect(owner.account, isNull, reason: 'tap at $p');
+        expect(owner.unveiled, isEmpty);
+      }
+      await _show(t, 2);
+      await t.timedDrag(
+        _peel(cards[2]),
+        const Offset(-245, 8),
+        const Duration(milliseconds: 415),
+      );
+      await t.pumpAndSettle();
+      expect(owner.unveiled, contains(cards[2].id));
+      await t.tap(_inside(_bank(2), find.byType(Amount)));
+      await t.pumpAndSettle();
+      expect(owner.account, isNull);
+    },
+  );
+
+  testWidgets(
+    'a slow swipe can be pulled back without selecting or lifting a film',
+    (t) async {
+      await _open(t);
+      await _show(t, 2);
+      final dynamic o = _owner(t);
+      final cards = (o.book as LedgerBook).usable;
+      final rect = t.getRect(_bank(2));
+      final start = rect.center + Offset(rect.width * .18, 0);
+      final g = await t.startGesture(start);
+      await g.moveBy(const Offset(-124, 4));
+      await t.pump(const Duration(milliseconds: 240));
+      expect(_preview(2), findsNothing);
+      await g.moveTo(start + const Offset(-6, 2));
+      await g.up();
+      await t.pumpAndSettle();
+      expect(o.account, cards[2].id);
+      expect(o.unveiled, isEmpty);
+      await t.timedDragFrom(
+        start,
+        const Offset(92, -1),
+        const Duration(milliseconds: 770),
+      );
+      await t.pumpAndSettle();
+      expect(o.account, cards[1].id);
+      expect(o.unveiled, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'the narrow film tab peels vertically either way and can reverse before release',
+    (t) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _open(t);
+      await _show(t, 2);
+      final dynamic o = _owner(t);
+      final card = (o.book as LedgerBook).usable[2];
+      for (final direction in [-1.0, 1.0]) {
+        final tab = _peel(card);
+        expect(t.getSize(tab).width, lessThanOrEqualTo(56));
+        final start = t.getCenter(tab);
+        final g = await t.startGesture(start);
+        await g.moveBy(Offset(-3, direction * 109));
+        await t.pump();
+        expect(_preview(2), findsOneWidget);
+        await g.moveTo(start + Offset(-2, direction * 8));
+        await g.up();
+        await t.pumpAndSettle();
+        expect(o.unveiled, isEmpty);
+        await t.timedDrag(
+          tab,
+          Offset(-4, direction * 129),
+          const Duration(milliseconds: 500),
+        );
+        await t.pumpAndSettle();
+        expect(o.account, card.id);
+        expect(o.unveiled, contains(card.id));
+        await tap(t, '贴回膜');
+      }
+    },
+  );
+
+  testWidgets(
+    'the right face peels vertically, turns sideways, and keeps the centre scrollable',
+    (t) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _open(t, compact: true);
+      await _show(t, 2);
+      final dynamic o = _owner(t);
+      final card = (o.book as LedgerBook).usable[2];
+      Offset start() {
+        final rect = t.getRect(_bank(2));
+        return rect.center + Offset(rect.width * .18, 0);
+      }
+
+      expect(find.textContaining('揭膜'), findsNothing);
+      expect(start().dx, lessThan(t.getRect(_peel(card)).left));
+      for (final dy in [-111.0, 111.0]) {
+        await t.timedDragFrom(
+          start(),
+          Offset(-4, dy),
+          const Duration(milliseconds: 440),
+        );
+        await t.pumpAndSettle();
+        expect(o.account, card.id);
+        expect(o.unveiled, contains(card.id));
+        await tap(t, '贴回膜');
+      }
+
+      final horizontal = await t.startGesture(start());
+      await horizontal.moveBy(const Offset(-96, 5));
+      await t.pump(const Duration(milliseconds: 160));
+      expect(_preview(2), findsNothing);
+      await horizontal.up();
+      await t.pumpAndSettle();
+      expect(o.unveiled, isEmpty);
+      expect(o.account, (o.book as LedgerBook).usable[3].id);
+      final before = t.getCenter(_bank(3));
+      await t.timedDragFrom(
+        before,
+        const Offset(1, -121),
+        const Duration(milliseconds: 540),
+      );
+      await t.pumpAndSettle();
+      expect(t.getCenter(_bank(3)).dy, lessThan(before.dy - 50));
+      expect(o.unveiled, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'the small summary card uses the same vertical pull without a printed hint',
+    (t) async {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await boot(t, classic: true, referenceSurface: true);
+      _owner(t).change(() => _owner(t).prefs['film'] = true);
+      await t.pumpAndSettle();
+      await tap(t, const Key('drawer-grip'));
+      final dynamic o = _owner(t);
+      final a = (o.book as LedgerBook).fundingGaps().keys.first;
+      final tab = _peel(a);
+      await Scrollable.ensureVisible(t.element(tab), alignment: .5);
+      await t.pumpAndSettle();
+      expect(find.textContaining('撕膜查看'), findsNothing);
+      expect(tab.hitTestable(), findsOneWidget);
+      await t.timedDrag(
+        tab,
+        const Offset(-2, 75),
+        const Duration(milliseconds: 440),
+      );
+      await t.pumpAndSettle();
+      expect(o.unveiled, contains(a.id));
+      expect(o.tab, 0);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'credit without a due day reports the next movement, never a funding verdict',
+    (t) async {
+      await boot(t, classic: true);
+      final dynamic o = _owner(t);
+      final b = o.book as LedgerBook;
+      final card = b.usable[1], bank = b.usable.first;
+      expect(card.type, AccountType.credit);
+      card.dueDay = 0;
+      b.touch();
+      await tap(t, 4);
+      await _show(t, 1);
+      for (final (day, flow, from, to, expected) in [
+        (4, Flow.expense, card.id, '', '下笔待扣'),
+        (3, Flow.income, card.id, '', '下笔待收'),
+        (2, Flow.transfer, bank.id, card.id, '下笔转入'),
+        (1, Flow.transfer, card.id, bank.id, '下笔转出'),
+      ]) {
+        o.mutate(() {
+          b.add(
+            Entry(
+              day,
+              '00:01',
+              '下期',
+              1000,
+              Kind.food,
+              account: from,
+              to: to,
+              flow: Flow.planned,
+              plannedFlow: flow,
+            ),
+          );
+        });
+        await t.pumpAndSettle();
+        expect(_inside(_bank(1), find.text('账单够扣到下月底')), findsNothing);
+        expect(_inside(_bank(1), find.text(expected)), findsOneWidget);
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'a lifted pass is full size when it travels and seats before the next pass covers it',
+    (t) async {
+      await _open(t);
+      final dynamic o = _owner(t);
+      final book = o.book as LedgerBook;
+      final order = book.usable;
+      final balances = book.computeChanges();
+      final r = t.getRect(_bank(0));
+      final size = t.getSize(_bank(0));
+      final hand = await t.startGesture(r.topLeft + const Offset(64, 26));
+      await t.pump(const Duration(milliseconds: 540));
+      await t.pump(const Duration(milliseconds: 210));
+      final held = find.byKey(const Key('wallet-lifted-pass'));
+      Rect visible() {
+        final clip = t.widget<ClipRect>(
+          _inside(held, find.byType(ClipRect)).first,
+        );
+        expect(t.getSize(held), size);
+        return clip.clipper!.getClip(size);
+      }
+
+      expect(visible().height, size.height);
+      await hand.moveBy(Offset(0, r.width * .27));
+      await t.pump(const Duration(milliseconds: 90));
+      expect(visible().height, size.height);
+      await hand.moveBy(Offset(0, r.width * .18));
+      await t.pump(const Duration(milliseconds: 160));
+      expect(visible().height, size.height);
+      final last = t.getTopLeft(held);
+      await hand.up();
+      await t.pump();
+      expect((t.getTopLeft(held) - last).distance, lessThan(.01));
+      await t.pump(const Duration(milliseconds: 125));
+      expect(visible().height, size.height);
+      expect(book.usable, order);
+      await t.pump(const Duration(milliseconds: 110));
+      expect(visible().height, inExclusiveRange(r.width * .215, r.height));
+      await t.pumpAndSettle();
+      expect(held, findsNothing);
+      expect(book.usable[2].id, order.first.id);
+      expect(book.computeChanges(), balances);
+    },
+  );
+
+  testWidgets(
+    'folded passes paint only the visible packet and one tap advances exactly one card',
+    (t) async {
+      await _open(t);
+      final dynamic o = _owner(t);
+      final cards = (o.book as LedgerBook).usable;
+      await _show(t, 2);
+      for (final i in [3, 4, 5, 6, 0]) {
+        expect(_inside(_bank(i), find.text(cards[i].name)), findsOneWidget);
+        final covered = (i + 4) % cards.length;
+        expect(
+          _inside(_bank(covered), find.text(cards[covered].name)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: _bank(covered),
+            matching: find.text(cards[covered].name, skipOffstage: false),
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
+        if (i == 4) {
+          // Topmost exposed sliver, not the next card's own rectangle.
+          final packetBack = _bank((i + 3) % cards.length);
+          final at = t.getRect(packetBack).topCenter + const Offset(0, 6);
+          expect(t.getRect(_bank(i)).contains(at), isFalse);
+          await t.tapAt(at);
+        } else {
+          await t.tap(_bank(i));
+        }
+        await t.pumpAndSettle();
+        expect(o.account, cards[i].id);
+        expect(o.unveiled, isEmpty);
+      }
+    },
+  );
 
   for (final compact in [false, true]) {
     testWidgets(
@@ -177,7 +475,13 @@ void main() {
         }
         expect(loans, findsNothing);
         expect(_inside(_wallet, find.text('周期账单')), findsNothing);
-        expect(_inside(_wallet, find.text('账户管理')), findsNothing);
+        expect(
+          _inside(
+            _wallet,
+            find.byKey(const Key('wallet-manage')),
+          ).hitTestable(),
+          findsOneWidget,
+        );
         final scroll = t.state<ScrollableState>(
           _inside(_wallet, find.byType(Scrollable)).first,
         );
@@ -268,51 +572,85 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a lifted pass stays put on a right drag until unsealed and then swipes both ways',
-    (t) async {
-      await _open(t);
-      final dynamic owner = _owner(t);
-      final cards = (owner.book as LedgerBook).usable;
-      Offset title(int i) => t.getTopLeft(_bank(i)) + const Offset(107, 28);
-      await t.tapAt(title(2));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 242));
-      expect(owner.account, cards[2].id);
-      final rects = [
-        for (int i = 0; i < cards.length; i++) t.getRect(_bank(i)),
-      ];
-      await t.tapAt(title(2));
-      await t.pump();
-      expect(owner.account, isNull);
-      for (final (i, rect) in rects.indexed) {
-        final next = t.getRect(_bank(i));
-        expect((rect.topLeft - next.topLeft).distance, lessThan(.01));
-        expect(next.width, closeTo(rect.width, .01));
-        expect(next.height, closeTo(rect.height, .01));
-      }
-      await t.pumpAndSettle();
-      await _show(t, 2);
-      await t.flingFrom(title(2), const Offset(-89, 0), 1180);
-      await t.pumpAndSettle();
-      expect(owner.account, cards[3].id);
-      await t.flingFrom(title(3), const Offset(114, 0), 1150);
-      await t.pumpAndSettle();
-      expect(owner.account, cards[3].id);
-      await t.timedDrag(
-        _peel(cards[3]),
-        const Offset(-235, 0),
-        const Duration(milliseconds: 410),
-      );
-      await t.pumpAndSettle();
-      expect(owner.unveiled, contains(cards[3].id));
-      await t.flingFrom(title(3), const Offset(114, 0), 1150);
-      await t.pumpAndSettle();
-      expect(owner.account, cards[2].id);
-      expect(_peel(cards[2]), findsOneWidget);
-      expect(t.takeException(), isNull);
-    },
-  );
+  testWidgets('an uncoated pass keeps its type across lift and fade', (
+    t,
+  ) async {
+    await boot(t, classic: true);
+    final dynamic owner = _owner(t);
+    owner.prefs['film'] = false;
+    await tap(t, 4);
+    final first = (owner.book as LedgerBook).usable.first;
+    final title = _inside(_bank(0), find.text(first.name));
+    final label = t.widget<Text>(title);
+    final nextAmount = _inside(_bank(1), find.byType(Amount));
+    final printed = t.element(nextAmount);
+    await t.tapAt(t.getTopLeft(_bank(0)) + const Offset(52, 24));
+    await t.pump();
+    expect(owner.account, first.id);
+    var seen = 0;
+    for (var i = 0; i < 26; i++) {
+      expect(t.widget<Text>(title), same(label));
+      if (nextAmount.evaluate().isEmpty) break;
+      expect(t.element(nextAmount), same(printed));
+      seen++;
+      await t.pump(const Duration(milliseconds: 8));
+    }
+    expect(seen, greaterThan(5));
+    await t.pumpAndSettle();
+    expect(nextAmount, findsNothing);
+    await _show(t, 0);
+    expect(owner.account, isNull);
+    expect(t.widget<Text>(title), same(label));
+    expect(nextAmount, findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a lifted pass swipes both ways with or without a film', (
+    t,
+  ) async {
+    await _open(t);
+    final dynamic owner = _owner(t);
+    final cards = (owner.book as LedgerBook).usable;
+    Offset title(int i) => t.getTopLeft(_bank(i)) + const Offset(107, 28);
+    await t.tapAt(title(2));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 242));
+    expect(owner.account, cards[2].id);
+    final rects = [for (int i = 0; i < cards.length; i++) t.getRect(_bank(i))];
+    await t.tapAt(title(2));
+    await t.pump();
+    expect(owner.account, isNull);
+    for (final (i, rect) in rects.indexed) {
+      final next = t.getRect(_bank(i));
+      expect((rect.topLeft - next.topLeft).distance, lessThan(.01));
+      expect(next.width, closeTo(rect.width, .01));
+      expect(next.height, closeTo(rect.height, .01));
+    }
+    await t.pumpAndSettle();
+    await _show(t, 2);
+    await t.flingFrom(title(2), const Offset(-89, 0), 1180);
+    await t.pumpAndSettle();
+    expect(owner.account, cards[3].id);
+    await t.flingFrom(title(3), const Offset(114, 0), 1150);
+    await t.pumpAndSettle();
+    expect(owner.account, cards[2].id);
+    expect(owner.unveiled, isEmpty);
+    await t.flingFrom(title(2), const Offset(-89, 0), 1180);
+    await t.pumpAndSettle();
+    expect(owner.account, cards[3].id);
+    await t.timedDrag(
+      _peel(cards[3]),
+      const Offset(-235, 0),
+      const Duration(milliseconds: 410),
+    );
+    await t.pumpAndSettle();
+    expect(owner.unveiled, contains(cards[3].id));
+    await t.flingFrom(title(3), const Offset(114, 0), 1150);
+    await t.pumpAndSettle();
+    expect(owner.account, cards[2].id);
+    expect(_peel(cards[2]), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets(
     'the crease follows both axes, reverses in place, returns at half width and releases only beyond it',
@@ -379,6 +717,7 @@ void main() {
     (t) async {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await boot(t, classic: true, size: const Size(360, 745));
+      _owner(t).prefs['film'] = true;
       await tap(t, 4);
       await _show(t, 2);
       final dynamic owner = _owner(t);
@@ -528,18 +867,16 @@ void main() {
       await t.pumpAndSettle();
       expect(_preview(2), findsNothing);
       expect(owner.unveiled, isEmpty);
-      expect(owner.account, card.id);
+      expect(owner.account, isNull);
+      await _show(t, 2);
       await t.longPress(_peel(card));
       await t.pumpAndSettle();
-      expect(owner.account, card.id);
+      expect(owner.unveiled, isEmpty);
       expect(find.text('校正余额'), findsNothing);
-      final manage = _inside(_wallet, find.text('账户管理'));
-      await t.scrollUntilVisible(
-        manage,
-        338,
-        scrollable: _inside(_wallet, find.byType(Scrollable)).first,
-      );
-      await t.pumpAndSettle();
+      expect(owner.account, isNull);
+      await _show(t, 2);
+      final manage = _inside(_wallet, find.byKey(const Key('wallet-manage')));
+      expect(manage.hitTestable(), findsOneWidget);
       await t.tap(manage);
       await t.pumpAndSettle();
       expect(find.text('校正余额'), findsOneWidget);
@@ -555,6 +892,7 @@ void main() {
     'a 328 dp pass returns at 190 dp, opens at 200 dp, or releases with a short fast throw',
     (t) async {
       await boot(t, classic: true, size: const Size(360, 745));
+      _owner(t).prefs['film'] = true;
       await tap(t, 4);
       await _show(t, 5);
       final dynamic owner = _owner(t);
@@ -596,7 +934,7 @@ void main() {
       final card = (owner.book as LedgerBook).usable[2];
       final before = t.getTopLeft(_bank(2));
       await t.timedDrag(
-        _peel(card),
+        _bank(2),
         const Offset(0, -90),
         const Duration(milliseconds: 650),
       );

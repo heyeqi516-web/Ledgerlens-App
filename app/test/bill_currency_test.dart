@@ -172,7 +172,10 @@ void main() {
         await hit(t, by('amount-$ch'));
       }
       await hit(t, find.text('完成'));
+      await hit(t, by('bill-account-toggle'));
       await hit(t, find.text('工行信用卡 · CNY'));
+      await hit(t, by('bill-account-toggle'));
+      expect(find.text('工行信用卡 · CNY'), findsOneWidget);
       expect(find.text('人民币结算'), findsOneWidget);
       await hit(t, by('bill-save'));
       final p = b.plans.values.singleWhere((e) => e.title == '日元测试');

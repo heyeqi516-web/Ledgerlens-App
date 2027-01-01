@@ -1,5 +1,12 @@
 part of 'main.dart';
 
+void _disposeTextures<K>(Map<K, ui.Image> cache) {
+  for (final image in cache.values) {
+    image.dispose();
+  }
+  cache.clear();
+}
+
 // One tile of uncoated stock, generated once. Its period is in logical pixels
 // so repeated fibres don't become bands when the card lifts or rotates.
 ui.Image? _stock;
@@ -114,6 +121,7 @@ class _StockPainter extends CustomPainter {
   final Color tone;
   final bool front;
   static final _faces = <(Color, bool), ui.Image>{};
+  static void clear() => _disposeTextures(_faces);
   @override
   void paint(Canvas c, Size size) {
     if (!front) {
@@ -252,6 +260,7 @@ class _Stamp extends CustomPainter {
   // Each of the eight fixed designs is baked at 4x once. A fast date
   // scrub should not re-run two blurred shadow passes per stamp per frame.
   static final _plates = <Kind, ui.Image>{};
+  static void clear() => _disposeTextures(_plates);
   static const edge = 384;
   ui.Image _bake() {
     final recorder = ui.PictureRecorder();

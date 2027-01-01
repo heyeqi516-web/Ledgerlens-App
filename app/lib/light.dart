@@ -61,6 +61,7 @@ class _DayLight extends CustomPainter {
   final double t;
   final bool night;
   static final _cache = <(Kind?, bool), ui.Image>{};
+  static void clear() => _disposeTextures(_cache);
   static const size = Size(300, 404);
   static (Color, Color, Color) pigments(Kind? k) => switch (k) {
     Kind.food => (

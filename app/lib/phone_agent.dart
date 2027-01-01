@@ -375,7 +375,7 @@ class _LinkState extends State<_LinkPage> with WidgetsBindingObserver {
                           child: const Text('拒绝'),
                         ),
                       ]),
-                    detail('退出此页或切至后台即断开。未确认的建议会自动丢弃。'),
+                    detail('离开本页会断开，未确认的修改将丢弃。'),
                   ] else if (decision != null)
                     panel([
                       heading(savedName.isEmpty ? '核对电脑上的数字' : savedName),
@@ -387,7 +387,7 @@ class _LinkState extends State<_LinkPage> with WidgetsBindingObserver {
                           style: type(34, color: context.link, weight: strong),
                         ),
                       ),
-                      detail('请求来自 $ip。数字一致后再授权。'),
+                      detail('来自 $ip，请核对配对码。'),
                       if (fingerprint.isNotEmpty)
                         _ServiceRow(
                           '记住这台电脑',
@@ -406,7 +406,7 @@ class _LinkState extends State<_LinkPage> with WidgetsBindingObserver {
                         onPressed: () => allow(true),
                         child: const Text('允许明细和整理建议'),
                       ),
-                      detail('明细包含日期、名称、分类和金额。每批修改都需要你在手机确认。'),
+                      detail('明细含日期、名称、分类和金额。修改需手机确认。'),
                       TextButton(onPressed: stop, child: const Text('拒绝')),
                     ])
                   else ...[
@@ -420,12 +420,13 @@ class _LinkState extends State<_LinkPage> with WidgetsBindingObserver {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      heading(active ? '等待电脑连接' : '连接电脑助手'),
+                      heading(active ? '等待电脑连接' : '与电脑配对'),
                       detail(
                         active
                             ? '核对两端数字，在手机上授权。'
-                            : '同一 Wi-Fi 下，把指令发给电脑上的 Agent。',
+                            : '连接同一 Wi-Fi，将指令发给可信的 Agent。',
                       ),
+                      detail('授权后可查账，修改需手机确认。'),
                       FilledButton.icon(
                         key: const Key('copy-link-prompt'),
                         onPressed: starting
@@ -444,7 +445,7 @@ class _LinkState extends State<_LinkPage> with WidgetsBindingObserver {
                       ),
                       if (message.isNotEmpty) detail(message),
                       if (active) ...[
-                        detail('3 分钟内配对，单次 ${settings.minutes} 分钟。离开即断开。'),
+                        detail('配对码 3 分钟有效，离开即断开。'),
                         ExpansionTile(
                           title: const Text('MCP 连接地址'),
                           children: [SelectableText(address.split('|').first)],
@@ -475,11 +476,8 @@ class _LinkState extends State<_LinkPage> with WidgetsBindingObserver {
                             value: '已记住',
                           ),
                       ]),
-                    panel([
-                      heading('试着问电脑'),
-                      detail('上月哪类花费最多？把归错类的餐饮列出来让我确认。'),
-                    ]),
-                    detail('只发给可信的 Agent。授权后可查账，每批修改仍需手机确认。'),
+                    if (active)
+                      panel([heading('试试这样问'), detail('上月哪类花费最多？哪些餐饮可能分错了类？')]),
                   ],
                 ],
               ),

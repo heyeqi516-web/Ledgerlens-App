@@ -1,183 +1,5 @@
 part of 'main.dart';
 
-/// Shared typography for settings that need a short disclosure under a switch.
-class _ServiceRow extends StatelessWidget {
-  const _ServiceRow(
-    this.title,
-    this.tap, {
-    this.icon,
-    this.detail = '',
-    this.value = '',
-    this.on,
-    this.busy = false,
-    this.hold,
-    this.chevron = true,
-    this.secondary = false,
-    super.key,
-  });
-  final String title, detail, value;
-  final IconData? icon;
-  final VoidCallback? tap, hold;
-  final bool? on;
-  final bool busy, chevron, secondary;
-
-  @override
-  Widget build(BuildContext context) {
-    final muted = tap == null && !busy && on != null;
-    final ink = muted ? context.text.withValues(alpha: .42) : context.text;
-    final style = type(16.1, color: ink, weight: FontWeight.w500);
-    final endStyle = type(
-      14.8,
-      color: context.secondary,
-      weight: secondary ? FontWeight.w400 : FontWeight.w500,
-    );
-    return Semantics(
-      button: true,
-      enabled: tap != null && !busy,
-      toggled: on,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: busy ? null : tap,
-        onLongPress: busy ? null : hold,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 55.5),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            detail.isEmpty ? 9 : 10,
-            icon == null ? 18 : 16,
-            detail.isEmpty ? 9 : 10,
-          ),
-          child: Row(
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 20, color: ink),
-                const SizedBox(width: 14),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    fitText(title, style, alignment: Alignment.centerLeft),
-                    if (detail.isNotEmpty) ...[
-                      const SizedBox(height: 2.5),
-                      Text(
-                        detail,
-                        style: type(
-                          13,
-                          color: context.secondary,
-                          height: 1.385,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (value.isNotEmpty ||
-                  on != null ||
-                  busy ||
-                  (tap != null && chevron))
-                const SizedBox(width: 9),
-              if (busy)
-                const SizedBox.square(
-                  dimension: 23,
-                  child: CircularProgressIndicator(strokeWidth: 2.15),
-                )
-              else if (on != null)
-                Opacity(opacity: muted ? .45 : 1, child: _Toggle(on!))
-              else ...[
-                if (value.isNotEmpty)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: math.min(
-                        166,
-                        MediaQuery.sizeOf(context).width *
-                            (detail.isEmpty ? .4 : .36),
-                      ),
-                    ),
-                    child: fitText(
-                      value,
-                      endStyle,
-                      alignment: Alignment.centerRight,
-                    ),
-                  ),
-                if (chevron && tap != null) ...[
-                  const SizedBox(width: 3),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: context.secondary.withValues(alpha: .8),
-                  ),
-                ],
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ChoiceItem extends StatelessWidget {
-  const _ChoiceItem(
-    this.title,
-    this.description,
-    this.selected,
-    this.choose, {
-    this.mark,
-    super.key,
-  });
-  final String title, description;
-  final bool selected;
-  final VoidCallback choose;
-  final Widget? mark;
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    selected: selected,
-    child: GestureDetector(
-      onTap: choose,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 72),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? context.text.withValues(alpha: context.dark ? .09 : .065)
-              : null,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          children: [
-            if (mark != null) ...[mark!, const SizedBox(width: 17)],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(title, style: type(17.3, weight: strong, height: 1.28)),
-                  if (description.isNotEmpty) ...[
-                    const SizedBox(height: 2.5),
-                    Text(
-                      description,
-                      style: type(13.2, height: 1.38, color: context.secondary),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (selected) ...[
-              const SizedBox(width: 12),
-              Icon(Icons.check_rounded, color: context.link, size: 24),
-              const SizedBox(width: 7),
-            ],
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
 extension _ClassicConnections on _OverviewState {
   Future<T?> serviceSheet<T>(WidgetBuilder child, {double bottom = 12}) =>
       receiptPanel<T>(
@@ -237,13 +59,6 @@ extension _ClassicConnections on _OverviewState {
     ),
   );
 
-  String _networkName(Online item) => switch (item) {
-    Online.fiat => '法币汇率',
-    Online.coins => '虚拟币价',
-    Online.chat => '在线问答',
-    _ => item.label,
-  };
-
   void _applyNetwork(
     Iterable<Online> items,
     bool on, {
@@ -261,154 +76,34 @@ extension _ClassicConnections on _OverviewState {
   }
 
   Future<void> classicNetwork() => preferenceScreen('联网', (ctx, refresh) {
-    const group = [Online.fiat, Online.coins, Online.chat];
-    final active = group.where(online.enabled).toList();
-    final prices = online.enabled(Online.fiat) || online.enabled(Online.coins);
-    final weather = online.enabled(Online.weather);
-    final versions =
-        online.enabled(Online.updates) && prefs['updatesAuto'] == true;
-    final any =
-        Online.values.any(online.enabled) || brandStore?.enabled == true;
-    final partial = active.isNotEmpty && active.length != group.length;
-    Future<void> details() async {
-      await serviceSheet<void>(
-        (inner) => StatefulBuilder(
-          builder: (c, redraw) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              serviceTitle('汇率与 AI'),
-              for (final item in group)
-                _ServiceRow(
-                  _networkName(item),
-                  () {
-                    _applyNetwork([item], !online.enabled(item));
-                    redraw(() {});
-                    refresh();
-                  },
-                  key: Key('permission-${item.name}'),
-                  on: online.enabled(item),
-                  detail: '${item.origin} · ${item.disclosure}',
-                ),
-            ],
-          ),
-        ),
-      );
+    final draft = _NetworkDraft(this);
+    void commit() {
+      unawaited(saveNetwork(draft));
       refresh();
     }
 
     return [
-      _Section.preferences([
-        _ServiceRow(
-          '汇率与 AI',
-          () {
-            _applyNetwork(group, active.isEmpty);
-            refresh();
-          },
-          key: const Key('service-family'),
-          hold: details,
-          icon: Icons.language_rounded,
-          on: active.isNotEmpty,
-          detail: partial
-              ? '已开启${active.map(_networkName).join('、')}'
-              : '统一开关 · 发送前可预览',
-        ),
-        _ServiceRow(
-          '分别设置',
-          details,
-          icon: LucideIcons.sliders_horizontal,
-          key: const Key('service-details'),
-          value: '汇率、币价、在线问答',
-        ),
-        _ServiceRow(
-          '自动更新汇率',
-          prices
-              ? () {
-                  setPreference('ratesAuto', prefs['ratesAuto'] != true);
-                  refresh();
-                }
-              : null,
-          key: const Key('service-auto-rates'),
-          icon: Icons.sync_rounded,
-          on: prices && prefs['ratesAuto'] == true,
-          detail: '打开应用时更新，外币账单到期时补查',
-        ),
-      ], space: 18),
-      _Section.preferences(
-        [
-          _ServiceRow(
-            '日历天气',
-            () {
-              _applyNetwork([Online.weather], !weather);
-              refresh();
-            },
-            key: const Key('service-weather'),
-            icon: Icons.thunderstorm_outlined,
-            on: weather,
-            detail: '使用定位或所选城市的天气。Open-Meteo 会收到经纬度和城市搜索词。',
-          ),
-          _ServiceRow(
-            '自动检查更新',
-            () async {
-              if (!versions && !repositoryName(prefs['releaseRepo'] ?? '')) {
-                if (!await _releaseSettings() || !ctx.mounted) return;
-              }
-              _applyNetwork([Online.updates], !versions, automatic: true);
-              refresh();
-            },
-            key: const Key('service-updates'),
-            icon: Icons.cloud_download_outlined,
-            on: versions,
-            detail: '打开或返回时查询 GitHub，不发送账本数据。',
-          ),
-        ],
-        title: '天气与更新',
-        space: 18,
-      ),
-      _Section.preferences(
-        [
-          _ServiceRow(
-            '在线搜图',
-            () async {
-              if (online.enabled(Online.icons)) {
-                _applyNetwork([Online.icons], false);
-              } else {
-                await allow(Online.icons);
-              }
-              refresh();
-            },
-            key: const Key('service-icons'),
-            icon: Icons.image_search_rounded,
-            detail: '按名称或域名搜索，关闭后保留已存图标。',
-            on: online.enabled(Online.icons),
-          ),
-          _brandControl(this),
-        ],
-        title: '图标',
-        space: 18,
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Text(
-          '手动检查更新和打开链接也会联网。',
-          style: type(13, height: 1.5, color: ctx.secondary),
-        ),
-      ),
-      if (any)
-        GestureDetector(
+      ...networkGroups(ctx, draft, commit, () {
+        draft.recommend();
+        commit();
+        notice(ctx.uiLabel('已应用推荐设置'));
+      }, settings: refresh),
+      if (Online.values.any(online.enabled) || brandStore?.enabled == true)
+        TextButton(
           key: const Key('service-off'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            brandStore?.setEnabled(false);
-            _applyNetwork(Online.values, false);
+          onPressed: () {
+            change(() {
+              brandStore?.setEnabled(false);
+              for (final service in Online.values) {
+                online.setAllowed(service, false);
+              }
+            });
+            unawaited(persist(settingsOnly: true));
             refresh();
           },
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Text(
-              '关闭以上开关',
-              style: type(14.5, weight: strong),
-              textAlign: TextAlign.center,
-            ),
+          child: Text(
+            ctx.uiLabel('关闭全部联网功能'),
+            style: type(14, color: ctx.secondary),
           ),
         ),
     ];
@@ -420,16 +115,14 @@ extension _ClassicConnections on _OverviewState {
       'Ledger 的发布仓库',
       initial: path,
       hint: '所有者/仓库名',
-      note: '填写 Ledger 在 GitHub 上的公开发布仓库。留空即关闭版本查询。',
+      note: '仅支持 GitHub 公开仓库，留空关闭检查。',
       max: 140,
       check: (s) => s.isEmpty || repositoryName(s) ? null : '请输入 所有者/仓库名',
     );
     if (!mounted || next == null) return false;
     if (next != path) {
       online.setAllowed(Online.updates, false);
-      prefs.remove('releaseVersion');
-      prefs.remove('success.updates');
-      prefs.remove('attempt.updates');
+      _resetReleaseState();
       setPreference('releaseRepo', next);
     }
     return repositoryName(next);
@@ -443,11 +136,22 @@ extension _ClassicAbout on _OverviewState {
     await preferenceScreen('关于', (ctx, refresh) {
       final repo = prefs['releaseRepo'] as String? ?? '';
       final configured = repositoryName(repo);
-      final version = prefs['releaseVersion'] as String? ?? '';
-      final fresh =
-          configured &&
-          validRelease(version) &&
-          newerVersion(version, appVersion);
+      final pending = _pendingRelease;
+      final lastCheck = DateTime.tryParse('${prefs['success.updates']}')
+          ?.toLocal();
+      String status() {
+        if (result.isNotEmpty) return result;
+        if (!configured) {
+          return ctx.english
+              ? 'Select a GitHub repository'
+              : '请先设置 GitHub 发布仓库';
+        }
+        if (lastCheck == null) return '';
+        final time =
+            '${two(lastCheck.month)}/${two(lastCheck.day)} ${two(lastCheck.hour)}:${two(lastCheck.minute)}';
+        return ctx.english ? 'Last checked $time' : '上次检查 $time';
+      }
+
       Future<void> configure() async {
         if (busy) return;
         await _releaseSettings();
@@ -468,7 +172,7 @@ extension _ClassicAbout on _OverviewState {
         busy = true;
         refresh();
         try {
-          result = await checkVersion();
+          result = await checkVersion(origin: ctx);
         } finally {
           busy = false;
           if (ctx.mounted) refresh();
@@ -488,10 +192,10 @@ extension _ClassicAbout on _OverviewState {
               applicationName: studio ? 'Ledger G' : 'Ledger',
               applicationVersion: appVersion,
             ),
+            value: '开源许可',
             key: const Key('about-license'),
             hold: motionPage,
             icon: Icons.info_outline_rounded,
-            detail: '记账，每天一张小票，账本保存在这台设备上。',
           ),
           _ServiceRow(
             '检查更新',
@@ -499,13 +203,38 @@ extension _ClassicAbout on _OverviewState {
             icon: Icons.cloud_download_outlined,
             key: const Key('about-check'),
             busy: busy,
-            value: '检查',
-            detail: result.isNotEmpty
-                ? result
-                : configured
-                ? '从 GitHub Releases 查询版本。上次检查${briefDate(prefs['success.updates'])}。'
-                : '本地版本。设置 Ledger 的 GitHub 发布仓库后可查询更新。',
+            detail: status(),
           ),
+          if (pending != null)
+            _ServiceRow(
+              '下载更新',
+              () => _presentRelease(pending),
+              key: const Key('about-update'),
+              icon: Icons.system_update_rounded,
+              value: pending.version,
+            ),
+          if (configured)
+            _ServiceRow(
+              '查看发布页',
+              () => sourcePage(
+                pending?.url ?? 'https://github.com/$repo/releases/latest',
+              ),
+              key: const Key('about-release'),
+              icon: Icons.open_in_new_rounded,
+              value: 'GitHub',
+            ),
+          if (repo == projectRepo)
+            _ServiceRow(
+              '国内镜像',
+              openUpdateMirror,
+              key: const Key('about-mirror'),
+              icon: Icons.cloud_outlined,
+              detail: ctx.english
+                  ? 'Lanzou · Copy code $_mirrorCode'
+                  : '蓝奏云 · 复制提取码 $_mirrorCode',
+            ),
+        ]),
+        _Section([
           _ServiceRow(
             '项目源码',
             () => sourcePage(projectSource),
@@ -513,27 +242,14 @@ extension _ClassicAbout on _OverviewState {
             icon: Icons.open_in_new_rounded,
             value: 'AGPL-3.0',
           ),
-          if (fresh)
-            _ServiceRow(
-              '查看发布页',
-              () =>
-                  sourcePage('https://github.com/$repo/releases/tag/$version'),
-              key: const Key('about-release'),
-              icon: Icons.open_in_new_rounded,
-              value: version,
-              detail: '在浏览器中查看发布说明和可用下载。',
-            ),
-          if (configured)
-            _ServiceRow(
-              '发布仓库',
-              configure,
-              icon: Icons.code_rounded,
-              value: repo,
-            ),
+          _ServiceRow(
+            'GitHub 发布仓库',
+            configure,
+            icon: Icons.code_rounded,
+            value: configured ? repo : '未设置',
+          ),
           const SizedBox(height: 12),
-          note('商标归各自权利人所有。'),
-          const SizedBox(height: 7),
-          note('点版本号查看许可。开源软件不提供担保。'),
+          note('商标归原权利人所有，软件不提供担保。'),
         ]),
         _Section([
           Padding(
@@ -552,34 +268,6 @@ extension _ClassicAbout on _OverviewState {
                   '虚拟币价',
                   'CoinGecko',
                   'https://www.coingecko.com/',
-                  indent: false,
-                ),
-                _sourceLink(
-                  ctx,
-                  '天气预报',
-                  'Open-Meteo',
-                  'https://open-meteo.com/',
-                  indent: false,
-                ),
-                _sourceLink(
-                  ctx,
-                  '城市搜索',
-                  'GeoNames',
-                  'https://www.geonames.org/',
-                  indent: false,
-                ),
-                const SizedBox(height: 8),
-                _rule(ctx),
-                const SizedBox(height: 9),
-                Text(
-                  '天气和城市数据按下方许可使用。Ledger 会对气温取整，并将天气代码转为图标和中文说明。',
-                  style: type(13, height: 1.45, color: ctx.secondary),
-                ),
-                _sourceLink(
-                  ctx,
-                  '',
-                  'CC BY 4.0',
-                  'https://creativecommons.org/licenses/by/4.0/',
                   indent: false,
                 ),
               ],
@@ -615,8 +303,9 @@ String _moneySymbol(String code) => symbolOf(code).trim();
 extension _ClassicPrices on _OverviewState {
   Future<void> _priceScreen(
     String title,
-    List<Widget> Function(BuildContext, VoidCallback) builder,
-  ) async {
+    List<Widget> Function(BuildContext, VoidCallback) builder, {
+    List<(String, String)> help = const [],
+  }) async {
     VoidCallback? redraw;
     void notify() => redraw?.call();
     final observers = _priceObservers[online] ??= <VoidCallback>{};
@@ -625,7 +314,7 @@ extension _ClassicPrices on _OverviewState {
       await preferenceScreen(title, (ctx, refresh) {
         redraw = refresh;
         return builder(ctx, refresh);
-      });
+      }, help: help);
     } finally {
       observers.remove(notify);
     }
@@ -633,150 +322,156 @@ extension _ClassicPrices on _OverviewState {
 
   Future<void> classicRates() async {
     bool busy = false;
-    await _priceScreen('汇率', (ctx, refresh) {
-      final active = [
-        for (final s in [Online.fiat, Online.coins])
-          if (online.enabled(s)) s,
-      ];
-      final waiting = busy || active.any(updating.contains);
-      final history =
-          book.rates.entries
-              .where(
-                (e) =>
-                    !e.value.manual &&
-                    (active.length != 1 ||
-                        coinIds.containsKey(e.key) ==
-                            (active.first == Online.coins)),
-              )
-              .map((e) => e.value)
-              .toList()
-            ..sort((a, b) => b.date.compareTo(a.date));
-      final first = history.firstOrNull;
-      final when = DateTime.tryParse(first?.date ?? '')?.toLocal();
-      final source =
-          first?.from == Online.fiat.origin ||
-              first?.from == Online.coins.origin
-          ? '在线更新'
-          : first?.from ?? '';
-      final dated = when == null ? '尚未更新' : '${shortDate(when)} · $source';
-      final shown = <String>{
-        ..._regularMoney,
-        ..._regularCoins,
-        for (final account in book.accounts) account.unit,
-        for (final e in book.rates.entries)
-          if (e.value.manual) e.key,
-        book.base,
-      };
-      final others = currencies.keys.where((key) => !shown.contains(key));
-      final errors = [
-        for (final s in active)
-          if (book.options['issue.${s.name}'] case final String msg)
-            '${s.label} · $msg',
-      ];
-      Future<void> request() async {
-        if (waiting) return;
-        if (active.isEmpty) {
-          await onlinePage();
-          if (ctx.mounted) refresh();
-          return;
-        }
-        busy = true;
-        refresh();
-        try {
-          await Future.wait([for (final s in active) refreshQuotes(s)]);
-        } finally {
-          busy = false;
-          if (ctx.mounted) refresh();
-        }
-      }
-
-      Future<void> editCode(String unit) async {
-        await editClassicRate(unit);
-        if (ctx.mounted) refresh();
-      }
-
-      Widget row(String code) {
-        final quote = LedgerRate(book, code);
-        final extra = quote.manual ? ' · 手动' : '';
-        return _ServiceRow(
-          '${_moneyName(code)}  $code',
-          () => editCode(code),
-          key: Key('price-$code'),
-          value: '${quote.display()}$extra',
-        );
-      }
-
-      return [
-        _Section(
-          [
-            _ServiceRow(
-              '本位币',
-              () async {
-                await _chooseBase();
-                if (ctx.mounted) refresh();
-              },
-              key: const Key('price-base'),
-              icon: Icons.monetization_on_outlined,
-              value: _moneyName(book.base),
-              detail: '合计、净资产和预算按它折算。账户余额和每笔流水保留原币种。',
-            ),
-            _ServiceRow(
-              '联网更新汇率',
-              request,
-              key: const Key('price-refresh'),
-              icon: Icons.cloud_download_outlined,
-              busy: waiting,
-              value: active.isEmpty ? '去打开' : '',
-              detail: active.isEmpty
-                  ? '需开启「汇率与 AI」'
-                  : active.length == 1
-                  ? '仅更新${active.first.label} · $dated'
-                  : '现在的汇率：$dated',
-            ),
-          ],
-          space: 18,
-          note: errors.isEmpty ? null : errors.join('\n'),
-        ),
-        _sourceLink(
-          ctx,
-          '在线汇率',
-          'ExchangeRate-API',
-          'https://www.exchangerate-api.com/',
-        ),
-        _sourceLink(ctx, '虚拟币价', 'CoinGecko', 'https://www.coingecko.com/'),
-        const SizedBox(height: 6),
-        _Section([
-          for (final code in shown)
-            if (code != book.base && !coinIds.containsKey(code)) row(code),
-        ], title: '1 单位折合${_moneyName(book.base)}'),
-        _Section([
-          for (final code in shown)
-            if (code != book.base && coinIds.containsKey(code)) row(code),
-        ], title: '虚拟币'),
-        _Section([
-          if (others.isNotEmpty)
-            _ServiceRow('更多币种', () async {
-              await preferenceScreen(
-                '更多币种',
-                (m, again) => [
-                  _Section([
-                    for (final code in others)
-                      _ServiceRow('${_moneyName(code)}  $code', () async {
-                        await editCode(code);
-                        if (m.mounted) again();
-                      }, value: LedgerRate(book, code).display()),
-                  ], title: '1 单位折合${_moneyName(book.base)}'),
-                ],
-              );
-              if (ctx.mounted) refresh();
-            }, icon: Icons.currency_exchange_rounded),
-          _ServiceRow('报价来源', () async {
-            await _quoteSources();
+    await _priceScreen(
+      '汇率',
+      (ctx, refresh) {
+        final active = [
+          for (final s in [Online.fiat, Online.coins])
+            if (online.enabled(s)) s,
+        ];
+        final waiting = busy || active.any(updating.contains);
+        final history =
+            book.rates.entries
+                .where(
+                  (e) =>
+                      !e.value.manual &&
+                      (active.length != 1 ||
+                          coinIds.containsKey(e.key) ==
+                              (active.first == Online.coins)),
+                )
+                .map((e) => e.value)
+                .toList()
+              ..sort((a, b) => b.date.compareTo(a.date));
+        final first = history.firstOrNull;
+        final when = DateTime.tryParse(first?.date ?? '')?.toLocal();
+        final source =
+            first?.from == Online.fiat.origin ||
+                first?.from == Online.coins.origin
+            ? '在线更新'
+            : first?.from ?? '';
+        final dated = when == null ? '尚未更新' : '${shortDate(when)} · $source';
+        final shown = <String>{
+          ..._regularMoney,
+          ..._regularCoins,
+          for (final account in book.accounts) account.unit,
+          for (final e in book.rates.entries)
+            if (e.value.manual) e.key,
+          book.base,
+        };
+        final others = currencies.keys.where((key) => !shown.contains(key));
+        final errors = [
+          for (final s in active)
+            if (book.options['issue.${s.name}'] case final String msg)
+              '${s.label} · $msg',
+        ];
+        Future<void> request() async {
+          if (waiting) return;
+          if (active.isEmpty) {
+            await onlinePage();
             if (ctx.mounted) refresh();
-          }, icon: Icons.info_outline_rounded),
-        ]),
-      ];
-    });
+            return;
+          }
+          busy = true;
+          refresh();
+          try {
+            await Future.wait([for (final s in active) refreshQuotes(s)]);
+          } finally {
+            busy = false;
+            if (ctx.mounted) refresh();
+          }
+        }
+
+        Future<void> editCode(String unit) async {
+          await editClassicRate(unit);
+          if (ctx.mounted) refresh();
+        }
+
+        Widget row(String code) {
+          final quote = LedgerRate(book, code);
+          final extra = quote.manual ? ' · 手动' : '';
+          return _ServiceRow(
+            '${_moneyName(code)}  $code',
+            () => editCode(code),
+            key: Key('price-$code'),
+            value: '${quote.display()}$extra',
+          );
+        }
+
+        return [
+          _Section(
+            [
+              _ServiceRow(
+                '本位币',
+                () async {
+                  await _chooseBase();
+                  if (ctx.mounted) refresh();
+                },
+                key: const Key('price-base'),
+                icon: Icons.monetization_on_outlined,
+                value: _moneyName(book.base),
+              ),
+              _ServiceRow(
+                '联网更新汇率',
+                request,
+                key: const Key('price-refresh'),
+                icon: Icons.cloud_download_outlined,
+                busy: waiting,
+                value: active.isEmpty ? '未开启' : '',
+                detail: active.isEmpty
+                    ? ''
+                    : active.length == 1
+                    ? '${active.first.label} · $dated'
+                    : dated,
+              ),
+            ],
+            space: 18,
+            note: errors.isEmpty ? null : errors.join('\n'),
+          ),
+          _sourceLink(
+            ctx,
+            '在线汇率',
+            'ExchangeRate-API',
+            'https://www.exchangerate-api.com/',
+          ),
+          _sourceLink(ctx, '虚拟币价', 'CoinGecko', 'https://www.coingecko.com/'),
+          const SizedBox(height: 6),
+          _Section([
+            for (final code in shown)
+              if (code != book.base && !coinIds.containsKey(code)) row(code),
+          ], title: '1 单位折合${_moneyName(book.base)}'),
+          _Section([
+            for (final code in shown)
+              if (code != book.base && coinIds.containsKey(code)) row(code),
+          ], title: '虚拟币'),
+          _Section([
+            if (others.isNotEmpty)
+              _ServiceRow('更多币种', () async {
+                await preferenceScreen(
+                  '更多币种',
+                  (m, again) => [
+                    _Section([
+                      for (final code in others)
+                        _ServiceRow('${_moneyName(code)}  $code', () async {
+                          await editCode(code);
+                          if (m.mounted) again();
+                        }, value: LedgerRate(book, code).display()),
+                    ], title: '1 单位折合${_moneyName(book.base)}'),
+                  ],
+                );
+                if (ctx.mounted) refresh();
+              }, icon: Icons.currency_exchange_rounded),
+            _ServiceRow('报价来源', () async {
+              await _quoteSources();
+              if (ctx.mounted) refresh();
+            }, icon: Icons.info_outline_rounded),
+          ]),
+        ];
+      },
+      help: const [
+        ('本位币', '汇总和预算按本位币显示。切换后，账户和账单仍保留原币种。'),
+        ('手动报价', '点币种可改价或恢复在线报价。联网更新不覆盖手动报价，也不重算已入账金额。'),
+      ],
+    );
   }
 
   Future<void> _quoteSources() => _priceScreen('报价来源', (ctx, refresh) {
@@ -825,7 +520,7 @@ extension _ClassicPrices on _OverviewState {
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Text(
-          '更新保留手动价。点单个报价可恢复上次获取的价格。已确认的流水保留入账金额。',
+          '更新不覆盖手动报价和已入账金额。',
           style: type(13, height: 1.55, color: ctx.secondary),
         ),
       ),
@@ -847,7 +542,7 @@ extension _ClassicPrices on _OverviewState {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              '概览、日历、报告、净资产和预算折算成本位币。账户、每笔流水和周期账单保留原币种。',
+              '汇总和预算使用本位币，账户与账单保留原币。',
               style: type(13.2, height: 1.5, color: ctx.secondary),
               textAlign: TextAlign.center,
             ),

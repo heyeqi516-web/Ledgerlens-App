@@ -1,5 +1,165 @@
 part of 'main.dart';
 
+/// The dock samples the background once. Its rim and the smaller sliding
+/// selectors use only bounded gradient strokes, never a second backdrop.
+class _GlassRim extends CustomPainter {
+  const _GlassRim(
+    this.dark, {
+    this.lift = 0,
+    this.direction = 0,
+    this.radius = 45,
+  });
+  final bool dark;
+  final double lift, direction, radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.shortestSide < 6) return;
+    final bounds = Offset.zero & size;
+    final lens = RRect.fromRectAndRadius(bounds, Radius.circular(radius));
+    final light = Colors.white;
+    final ink = dark ? Colors.black : const Color(0xff4c6d91);
+    final line = Paint()..style = PaintingStyle.stroke;
+    // Inset light on the shoulder and a much narrower reflected bottom lip.
+    final peak = (dark ? .19 : .42) + lift * .22;
+    final hi = light.withValues(alpha: peak);
+    canvas.drawRRect(
+      lens.deflate(1.85),
+      line
+        ..strokeWidth = 2.9
+        ..shader = ui.Gradient.linear(
+          bounds.topCenter,
+          bounds.bottomCenter,
+          [
+            hi,
+            hi.withValues(alpha: 0),
+            ink.withValues(alpha: 0),
+            ink.withValues(alpha: .075),
+            hi.withValues(alpha: peak * .6),
+          ],
+          const [0, .21, .74, .94, 1],
+        ),
+    );
+    // Moving the highlight along the curved rim gives a directional cue on
+    // reversal without reflowing the labels or blurring the underlying text.
+    final shift = direction * size.width * .24;
+    canvas.drawRRect(
+      lens.deflate(.6),
+      line
+        ..strokeWidth = 1.1
+        ..shader = ui.Gradient.linear(
+          Offset(size.width * .18 + shift, 0),
+          Offset(size.width * .82 + shift, size.height),
+          [
+            light.withValues(alpha: dark ? .46 + lift * .22 : .97),
+            light.withValues(alpha: dark ? .13 : .60),
+            ink.withValues(alpha: dark ? .33 : .18),
+            light.withValues(alpha: dark ? .27 + lift * .23 : .92),
+          ],
+          const [0, .38, .68, 1],
+        ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlassRim old) =>
+      old.dark != dark ||
+      old.lift != lift ||
+      old.direction != direction ||
+      old.radius != radius;
+}
+
+/// A translated highlight can swell on press and extend while travelling.
+/// The target bounds, layout and text always stay in place.
+class _GlassSelection extends StatelessWidget {
+  const _GlassSelection({
+    required this.fill,
+    required this.dark,
+    required this.direction,
+    this.lift = 0,
+    this.radius = 45,
+    this.dockKey,
+  });
+  final Color fill;
+  final bool dark;
+  final double direction, lift, radius;
+  final Key? dockKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final high = MediaQuery.highContrastOf(context);
+    final dock = dockKey != null;
+    final stretch = lensScale(lift, direction, dock: dock);
+    final wash = mix(fill, Colors.white, dark ? .14 : .45);
+    final shade = mix(fill, const Color(0xff1b528e), dark ? .07 : .045);
+    return Transform.scale(
+      scaleX: stretch.width,
+      scaleY: stretch.height,
+      child: DecoratedBox(
+        key: dockKey,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          gradient: LinearGradient(
+            begin: Alignment(-.38 + .6 * direction, -1),
+            end: Alignment(.38 + .6 * direction, 1),
+            colors: high
+                ? [fill, fill]
+                : dock
+                ? [
+                    (dark ? const Color(0xff91bcf7) : Colors.white).withValues(
+                      alpha: .38 - lift * .12,
+                    ),
+                    (dark ? const Color(0xff235192) : const Color(0xffadd2ff))
+                        .withValues(alpha: .36 - lift * .20),
+                    (dark ? const Color(0xff648dca) : const Color(0xffcfe6ff))
+                        .withValues(alpha: .48 - lift * .14),
+                  ]
+                : [
+                    wash.withValues(alpha: .91),
+                    fill.withValues(alpha: .74),
+                    shade.withValues(alpha: .88),
+                  ],
+          ),
+          border: high
+              ? Border.all(
+                  color: dark ? Colors.white : Colors.black,
+                  width: 1.5,
+                )
+              : null,
+          boxShadow: high
+              ? null
+              : dock
+              ? const [
+                  BoxShadow(
+                    color: Color(0x17112747),
+                    offset: Offset(0, 2),
+                    blurRadius: 4,
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: Color(0x1c132638),
+                    offset: Offset(0, 2),
+                    blurRadius: 4,
+                  ),
+                  BoxShadow(color: Color(0x16132638), blurRadius: 1),
+                ],
+        ),
+        child: high
+            ? null
+            : CustomPaint(
+                foregroundPainter: _GlassRim(
+                  dark,
+                  lift: lift,
+                  direction: direction,
+                  radius: radius,
+                ),
+              ),
+      ),
+    );
+  }
+}
+
 /// The darker fibrous finishes are painted once, independently of the
 /// sliding selection and each icon. All shapes are generated at view size.
 class _DockSurface extends StatelessWidget {
@@ -12,22 +172,41 @@ class _DockSurface extends StatelessWidget {
   });
   final _DockVisuals? visuals;
   final double inset;
-  final int style;
+  final _Finish style;
   final BackdropKey? backdrop;
   final Widget child;
-  static final _glassBlur = ui.ImageFilter.blur(sigmaX: 21, sigmaY: 21);
-  static final _paperBlur = ui.ImageFilter.blur(sigmaX: 13, sigmaY: 13);
+  static final _glassBlur = ui.ImageFilter.blur(sigmaX: 3.6, sigmaY: 3.6);
   @override
   Widget build(BuildContext context) {
     final dark = context.dark;
-    final glass = style == 1;
-    final organic = style > 1;
+    final glass = style == _Finish.glass;
+    final organic = style.textured;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final allowBlur =
+        !highContrast &&
+        visuals?.reduce != true &&
+        !MediaQuery.disableAnimationsOf(context);
+    final clear = glass && allowBlur;
     final fill = context.studio
         ? (dark ? const Color(0xff202c3e) : const Color(0xfffdfefe))
         : dark
         ? const Color(0xff302f34)
         : const Color(0xfffffdf9);
     const edge = BorderRadius.all(Radius.circular(45));
+    final refract =
+        clear && visuals?.count == 5 && ui.ImageFilter.isShaderFilterSupported;
+    Widget layers(Widget foreground) {
+      if (refract) {
+        return _DockBackdrop(visuals!, inset, dark, child: foreground);
+      }
+      return BackdropFilter(
+        enabled: allowBlur,
+        backdropGroupKey: backdrop,
+        filter: _glassBlur,
+        child: foreground,
+      );
+    }
+
     final body = organic
         ? Stack(
             fit: StackFit.passthrough,
@@ -59,7 +238,7 @@ class _DockSurface extends StatelessWidget {
               child,
             ],
           )
-        : context.studio && !glass
+        : !glass
         ? DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: edge,
@@ -73,35 +252,64 @@ class _DockSurface extends StatelessWidget {
           )
         : ClipRRect(
             borderRadius: edge,
-            child: BackdropFilter(
-              backdropGroupKey: backdrop,
-              filter: glass ? _glassBlur : _paperBlur,
-              child: DecoratedBox(
+            child: layers(
+              DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: edge,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: dark ? .19 : .9),
-                    width: .85,
-                  ),
+                  border: clear
+                      ? null
+                      : Border.all(
+                          color: Colors.white.withValues(
+                            alpha: dark ? .19 : .9,
+                          ),
+                          width: .85,
+                        ),
                   gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      fill.withValues(alpha: glass ? .79 : .96),
-                      fill.withValues(alpha: glass ? .54 : .85),
-                      fill.withValues(alpha: glass ? .77 : .89),
-                    ],
+                    begin: clear ? Alignment.topCenter : Alignment.topLeft,
+                    end: clear ? Alignment.bottomCenter : Alignment.bottomRight,
+                    stops: clear ? const [0, .20, 1] : null,
+                    colors: clear
+                        ? [
+                            Colors.white.withValues(alpha: dark ? .105 : .37),
+                            (dark
+                                    ? const Color(0xff141c28)
+                                    : const Color(0xfff6faff))
+                                .withValues(
+                                  alpha: refract
+                                      ? .15
+                                      : dark
+                                      ? .37
+                                      : .38,
+                                ),
+                            (dark ? const Color(0xff2e394b) : Colors.white)
+                                .withValues(
+                                  alpha: refract
+                                      ? .21
+                                      : dark
+                                      ? .40
+                                      : .45,
+                                ),
+                          ]
+                        : [fill, fill],
                   ),
                 ),
-                child: child,
+                child: clear && !refract && visuals != null
+                    ? CustomPaint(
+                        painter: _DockInkContrast(dark, visuals!.count, inset),
+                        child: child,
+                      )
+                    : child,
               ),
             ),
           );
     // Cache only the two stationary outlines. The lens moves and stretches
     // independently and never creates a size-dependent mask during a drag.
     return CustomPaint(
+      key: const Key('dock-shadow-surface'),
+      foregroundPainter: clear ? _GlassRim(dark) : null,
       painter: _PaperShadows(
         45,
+        hollow: clear,
         BoxShadow(
           color: Colors.black.withValues(
             alpha: dark
@@ -142,20 +350,15 @@ ui.Image _materialTexture(Size size, double ratio, void Function(Canvas) draw) {
 
 class _Fabric extends CustomPainter {
   _Fabric(this.style, this.classic, this.ratio);
-  final int style;
+  final _Finish style;
   final bool classic;
-  bool get grass => classic && style == 2;
+  bool get grass => classic && style == _Finish.meadow;
   final double ratio;
   // The main dock, search disc and preview are independent of the cursor
   // and of the device theme. Reuse their meshes on page changes and resize
   // without retaining an unbounded collection of window sizes.
   static final _meadows = <(int, Size, double), ui.Image>{};
-  static void clearMeadows() {
-    for (final image in _meadows.values) {
-      image.dispose();
-    }
-    _meadows.clear();
-  }
+  static void clearMeadows() => _disposeTextures(_meadows);
 
   static const dyes = [
     [
@@ -187,7 +390,7 @@ class _Fabric extends CustomPainter {
     final pad = (6 * ratio).ceil() / ratio;
     final bounds = (Offset.zero & size).inflate(pad);
     final meadow = _meadows.putIfAbsent(
-      (style, size, ratio),
+      (style.id, size, ratio),
       () => _materialTexture(bounds.size, ratio, (canvas) {
         canvas.translate(pad, pad);
         if (size.width == size.height && size.width >= 48) {
@@ -211,7 +414,12 @@ class _Fabric extends CustomPainter {
   }
 
   void _paint(Canvas c, Size size) {
-    final col = dyes[style - 2];
+    final col = switch (style) {
+      _Finish.meadow => dyes[0],
+      _Finish.frost => dyes[1],
+      _Finish.wheat => dyes[2],
+      _ => throw StateError('Solid buttons do not have a texture'),
+    };
     final w = size.width, h = size.height, r = math.min(w, h) / 2;
     final rect = Offset.zero & size;
     final edge = RRect.fromRectAndRadius(rect, Radius.circular(r));
@@ -307,11 +515,11 @@ class _Fabric extends CustomPainter {
           ],
         ).createShader(rect),
     );
-    if (classic && style == 3) {
+    if (classic && style == _Finish.frost) {
       _frost(c, size, edge, rand);
       return;
     }
-    if (classic && style == 4) {
+    if (classic && style == _Finish.wheat) {
       _wheat(c, size, edge, rand);
       return;
     }
@@ -325,7 +533,7 @@ class _Fabric extends CustomPainter {
         c.drawOval(
           const Rect.fromLTWH(-1.27, -3.86, 2.54, 3.45),
           p
-            ..color = style == 3
+            ..color = style == _Finish.frost
                 ? const Color(0xffe8f5ff)
                 : const Color(0xfffff7dc),
         );
@@ -460,7 +668,7 @@ class _Fabric extends CustomPainter {
 class _FieldTips extends CustomPainter {
   _FieldTips(this.style, this.visuals, this.inset)
     : super(repaint: visuals.motion);
-  final int style;
+  final _Finish style;
   final _DockVisuals visuals;
   final double inset;
   static final _flake = _branches();
@@ -587,7 +795,7 @@ class _FieldTips extends CustomPainter {
       return d * a * a * lift * 3.72;
     }
 
-    if (style == 2) {
+    if (style == _Finish.meadow) {
       final p = Paint();
       final count = ((w - lower * 2) / 10).round();
       for (int i = 0; i < count; i++) {
@@ -621,7 +829,7 @@ class _FieldTips extends CustomPainter {
           c.restore();
         }
       }
-    } else if (style == 3) {
+    } else if (style == _Finish.frost) {
       if (lift <= 0) return;
       for (int i = 0; i < w / 8; i++) {
         final x = i * 8.0 + 4;
@@ -667,4 +875,120 @@ class _FieldTips extends CustomPainter {
   @override
   bool shouldRepaint(_FieldTips old) =>
       old.style != style || old.visuals != visuals || old.inset != inset;
+}
+
+// Backends without adaptive refraction need a soft contrast floor directly
+// behind the glyphs. Keep the outer shoulder clear rather than frosting it.
+class _DockInkContrast extends CustomPainter {
+  const _DockInkContrast(this.dark, this.count, this.inset);
+  final bool dark;
+  final int count;
+  final double inset;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 2 * size.height) return;
+    final step = (size.width - 2 * inset) / count;
+    final ink = dark ? const Color(0xff0e1521) : Colors.white;
+    final r = size.height * .53;
+    final paint = Paint();
+    for (int i = 0; i < count; ++i) {
+      if (count == 5 && i == 2) continue;
+      final c = Offset(inset + (i + .5) * step, size.height * .535);
+      paint.shader = ui.Gradient.radial(
+        c,
+        r,
+        [
+          ink.withValues(alpha: .46),
+          ink.withValues(alpha: .36),
+          ink.withValues(alpha: 0),
+        ],
+        const [0, .49, 1],
+      );
+      canvas.drawCircle(c, r, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DockInkContrast old) =>
+      dark != old.dark || count != old.count || inset != old.inset;
+}
+
+// Only the bounded, five-slot dock uses the refracting backdrop. Each visible
+// instance owns its uniforms. The rest of the UI never needs a screen capture.
+class _DockBackdrop extends StatefulWidget {
+  const _DockBackdrop(
+    this.visuals,
+    this.inset,
+    this.dark, {
+    required this.child,
+  });
+  final _DockVisuals visuals;
+  final double inset;
+  final bool dark;
+  final Widget child;
+
+  @override
+  State<_DockBackdrop> createState() => _DockBackdropState();
+}
+
+class _DockBackdropState extends State<_DockBackdrop> {
+  static Future<ui.FragmentProgram>? _program;
+  ui.FragmentShader? shader;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final program = await (_program ??= ui.FragmentProgram.fromAsset(
+        DockRefraction.asset,
+      ));
+      if (mounted) setState(() => shader = program.fragmentShader());
+    } on Exception {
+      _program = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    shader?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = shader;
+    if (glass == null) {
+      return BackdropFilter(
+        filter: _DockSurface._glassBlur,
+        child: widget.child,
+      );
+    }
+    final view = widget.visuals;
+    final dpr = View.of(context).devicePixelRatio;
+    return AnimatedBuilder(
+      animation: view.motion,
+      child: widget.child,
+      builder: (_, content) => BackdropFilter(
+        filterConfig: DockRefraction(
+          shader: glass,
+          physicalBounds: () => DockRefraction.physicalRect(
+            context.findRenderObject()! as RenderBox,
+            dpr,
+          ),
+          inset: widget.inset,
+          slots: view.count,
+          position: view.x,
+          travel: view.direction(),
+          lift: view.lift,
+          dark: widget.dark,
+          labels: view.labels,
+        ),
+        child: content,
+      ),
+    );
+  }
 }

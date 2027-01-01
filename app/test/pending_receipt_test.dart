@@ -38,7 +38,7 @@ void main() {
       expect(_face(t, 34).fen, 16000);
       await hit(t, by('deck'));
       expect(_inSheet(find.text('待记账 2 笔')), findsOneWidget);
-      expect(_inSheet(find.text('待扣账单')), findsOneWidget);
+      expect(_inSheet(find.text('周期账单')), findsOneWidget);
       expect(_inSheet(find.text('¥102.00')), findsOneWidget);
       expect(_inSheet(find.text('¥58.00')), findsOneWidget);
       expect(_inSheet(find.text('记一笔')), findsNothing);
@@ -169,7 +169,7 @@ void main() {
       expect(_face(t, 34).fen, 1234);
       await hit(t, by('deck'));
       expect(_inSheet(find.text('已记账 1 笔 · 待记账 3 笔')), findsOneWidget);
-      for (final label in const ['已记账', '待扣账单', '待收账单', '早餐', '待收补贴', '记一笔']) {
+      for (final label in const ['已记账', '周期账单', '待收账单', '早餐', '待收补贴', '记一笔']) {
         expect(_inSheet(find.text(label)), findsOneWidget);
       }
       expect(t.takeException(), isNull);
@@ -243,7 +243,7 @@ void main() {
       expect(find.text('待扣 3 笔'), findsOneWidget);
       expect(_face(t, 34).fen, 29383);
       await hit(t, by('deck'));
-      for (final section in ['待记账 5 笔', '待扣账单', '待收账单', '待转账']) {
+      for (final section in ['待记账 5 笔', '周期账单', '待收账单', '待转账']) {
         expect(_inSheet(find.text(section)), findsOneWidget);
       }
       expect(_inSheet(find.text('+¥400.00')), findsOneWidget);

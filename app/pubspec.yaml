@@ -1,7 +1,7 @@
 name: ledger
 description: "Ledger · 本地优先的票据记账本"
 publish_to: 'none'
-version: 1.0.1+37
+version: 1.1.2+38
 
 environment:
   sdk: ^3.14.4
@@ -13,6 +13,8 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   crypto: ^3.0.7
+  markdown: ^7.3.0
+  flutter_svg: ^2.2.3
   flutter_lucide: 1.96.0
 
 dev_dependencies:
@@ -22,8 +24,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/calendar_pool.frag
+    - shaders/water_field.frag
+    - shaders/dock_lens.frag
   assets:
     - assets/Lucide-LICENSE.txt
     - assets/AGPL-3.0.txt
-  shaders:
-    - shaders/pool.frag

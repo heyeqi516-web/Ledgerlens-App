@@ -275,35 +275,25 @@ class _ReceiptEmblem extends StatelessWidget {
     this.look, {
     this.size = 44,
     this.frame = true,
-    this.shadow = true,
     this.selected = true,
     super.key,
   });
   final (Color, IconData) look;
   final double size;
-  final bool frame, selected, shadow;
+  final bool frame, selected;
   @override
   Widget build(BuildContext context) {
     final (tone, glyph) = look;
-    return Container(
+    final plate = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         color: frame || selected
             ? Colors.white
-            : context.text.withValues(alpha: .055),
+            : mix(context.surface, context.text, .055),
         borderRadius: BorderRadius.circular(size * .29),
         border: !frame && selected
             ? Border.all(color: tone, width: 1.65)
-            : null,
-        boxShadow: shadow && (frame || selected)
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: .08),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ]
             : null,
       ),
       child: Icon(
@@ -314,6 +304,7 @@ class _ReceiptEmblem extends StatelessWidget {
             : tone,
       ),
     );
+    return _MarkShadow(size, radius: .29, child: plate);
   }
 }
 
@@ -370,12 +361,36 @@ class _ReceiptGrip extends StatelessWidget {
       ),
     );
     if (!dismissible) return Center(child: grip);
-    void dismiss() {
-      // Respect PopScope, including a form's confirmation. Do not pop
-      // the underlying page on a second tap during the exit animation.
-      if (ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.maybePop(context);
+    Future<void> dismiss() async {
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isCurrent) return;
+      final overlay = Overlay.of(context);
+      final box = context.findRenderObject() as RenderBox;
+      final bounds = Rect.fromCenter(
+        center: box.localToGlobal(
+          box.size.center(Offset.zero),
+          ancestor: overlay.context.findRenderObject(),
+        ),
+        width: grip.width!,
+        height: grip.height!,
+      );
+      if (!await Navigator.maybePop(context) ||
+          !overlay.mounted ||
+          route.animation?.status != AnimationStatus.reverse) {
+        return;
       }
+      // The reversing sheet stops hit testing before it leaves the screen.
+      // Keep only the original grip from passing a second tap to the page.
+      final guard = OverlayEntry(
+        builder: (_) => Positioned.fromRect(
+          rect: bounds,
+          child: const AbsorbPointer(child: SizedBox.expand()),
+        ),
+      );
+      overlay.insert(guard);
+      await route.completed;
+      guard.remove();
+      guard.dispose();
     }
 
     return Center(
@@ -607,6 +622,9 @@ class _ShopSheetState extends State<_ShopSheet> {
           padding: const EdgeInsets.fromLTRB(16, 11, 16, 9),
           child: TextField(
             key: const Key('shop-search'),
+            autocorrect: false,
+            enableIMEPersonalizedLearning: false,
+            hintLocales: context.writingLocales,
             controller: field,
             maxLength: 64,
             textInputAction: TextInputAction.done,
@@ -615,7 +633,7 @@ class _ShopSheetState extends State<_ShopSheet> {
             style: type(15, color: context.text),
             decoration: _receiptFieldDecoration(
               context,
-              income ? '来源、名称' : '店名、App、奶茶、快递',
+              income ? '来源、名称' : '商户或名称',
               icon: Icons.search_rounded,
               suffix: query.isEmpty
                   ? null
@@ -703,17 +721,14 @@ class _ShopSheetState extends State<_ShopSheet> {
                           onTap: () => finish(name),
                           child: Column(
                             children: [
-                              titleMark(widget.book, name, size) ??
-                                  Builder(
-                                    builder: (ctx) {
-                                      final icon = _ReceiptEmblem(
-                                        _shopLook(name, category),
-                                        size: size,
-                                      );
-                                      return autoMark(ctx, name, size, icon) ??
-                                          icon;
-                                    },
-                                  ),
+                              _shopMark(
+                                ctx,
+                                widget.book,
+                                name,
+                                category,
+                                size,
+                                framed: true,
+                              ),
                               const SizedBox(height: 9),
                               SizedBox(
                                 height: 16,
@@ -792,6 +807,7 @@ extension _ClassicCategorySettings on _OverviewState {
                     '分类',
                     'add-category',
                     () => edit(null),
+                    hint: categories.length > 1,
                     filter: SizedBox(
                       width: 158,
                       child: _ReceiptToggle(['支出', '收入'], income ? 1 : 0, (i) {
@@ -825,12 +841,13 @@ extension _ClassicCategorySettings on _OverviewState {
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    _ReceiptEmblem(
-                                      _receiptLook(c),
-                                      size: 43,
-                                      frame: false,
-                                      selected: false,
-                                    ),
+                                    _categoryArt(c, 43) ??
+                                        _ReceiptEmblem(
+                                          _receiptLook(c),
+                                          size: 43,
+                                          frame: false,
+                                          selected: false,
+                                        ),
                                     const SizedBox(height: 6),
                                     Flexible(
                                       child: FittedBox(
@@ -847,12 +864,10 @@ extension _ClassicCategorySettings on _OverviewState {
                                     ),
                                     const SizedBox(height: 2),
                                     Flexible(
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          c.hidden ? '已隐藏' : '$n 笔',
-                                          style: type(11, color: ctx.secondary),
-                                        ),
+                                      child: _OrderCaption(
+                                        c.hidden ? '已隐藏' : '$n 笔',
+                                        11,
+                                        sortable: categories.length > 1,
                                       ),
                                     ),
                                   ],
@@ -888,6 +903,7 @@ extension _ClassicCategorySettings on _OverviewState {
         ? Icons.sell_outlined
         : _receiptLook(palette).$2;
     var visible = old?.hidden != true;
+    String art = old?.emblem ?? '';
     String? error;
     final symbols = <IconData>{
       Icons.sell_outlined,
@@ -935,6 +951,12 @@ extension _ClassicCategorySettings on _OverviewState {
               refresh(() => error = '分类已达上限');
               return;
             }
+            try {
+              book.validateCategoryArt(art, replacing: old);
+            } on FormatException catch (e) {
+              refresh(() => error = e.message);
+              return;
+            }
             Navigator.pop(ctx, true);
           }
 
@@ -968,7 +990,18 @@ extension _ClassicCategorySettings on _OverviewState {
                   ),
                 ),
                 const SizedBox(height: 19),
-                Center(child: _ReceiptEmblem((tone, glyph), size: 64)),
+                Center(
+                  child: draftMarkEditor(
+                    ctx,
+                    label: '更换分类图标',
+                    size: 64,
+                    image: art,
+                    fallback: _ReceiptEmblem((tone, glyph), size: 64),
+                    key: const Key('category-mark'),
+                    query: () => name,
+                    onChanged: (choice) => refresh(() => art = choice),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 20,
@@ -980,6 +1013,9 @@ extension _ClassicCategorySettings on _OverviewState {
                 caption('名字'),
                 TextFormField(
                   key: const Key('category-name'),
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  hintLocales: ctx.writingLocales,
                   initialValue: name,
                   maxLength: 20,
                   style: type(16, color: ctx.text),
@@ -1040,7 +1076,7 @@ extension _ClassicCategorySettings on _OverviewState {
                         ),
                     ],
                   ),
-                caption('图标（左右滑看更多）'),
+                caption('图标'),
                 SizedBox(
                   height: 162,
                   child: PageView.builder(
@@ -1058,7 +1094,7 @@ extension _ClassicCategorySettings on _OverviewState {
                         itemCount: math.min(18, symbols.length - page * 18),
                         itemBuilder: (ctx, j) {
                           final icon = symbols[page * 18 + j],
-                              selected = icon == glyph;
+                              selected = art.isEmpty && icon == glyph;
                           return Padding(
                             padding: const EdgeInsets.all(4.5),
                             child: Semantics(
@@ -1066,7 +1102,10 @@ extension _ClassicCategorySettings on _OverviewState {
                               selected: selected,
                               label: '图标 ${page * 18 + j + 1}',
                               child: GestureDetector(
-                                onTap: () => refresh(() => glyph = icon),
+                                onTap: () => refresh(() {
+                                  glyph = icon;
+                                  art = '';
+                                }),
                                 child: AnimatedContainer(
                                   duration: Duration(
                                     milliseconds: reduce ? 0 : 130,
@@ -1106,7 +1145,7 @@ extension _ClassicCategorySettings on _OverviewState {
                       icon: Icons.storefront_outlined,
                       value: '${_shopMenus(book)[old.id]?.length ?? 0} 个',
                     ),
-                  caption(children.length > 1 ? '下级分类 · 长按排序' : '下级分类'),
+                  caption('下级分类'),
                   if (children.isNotEmpty)
                     ReorderableListView.builder(
                       shrinkWrap: true,
@@ -1135,10 +1174,20 @@ extension _ClassicCategorySettings on _OverviewState {
                           child: _Option(
                             c.name,
                             () => child(c),
-                            leading: _ReceiptEmblem(
-                              _receiptLook(c),
-                              frame: false,
-                              size: 32,
+                            leading: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (children.length > 1) ...[
+                                  const _OrderGrip(),
+                                  const SizedBox(width: 8),
+                                ],
+                                _categoryArt(c, 32) ??
+                                    _ReceiptEmblem(
+                                      _receiptLook(c),
+                                      frame: false,
+                                      size: 32,
+                                    ),
+                              ],
                             ),
                             value: c.hidden ? '已隐藏' : '',
                           ),
@@ -1183,6 +1232,7 @@ extension _ClassicCategorySettings on _OverviewState {
             income: isIncome,
           );
       final index = _receiptPalette.indexOf(tone);
+      c.emblem = art;
       final prev = old == null ? null : _receiptLook(c);
       if (old == null || _receiptLabel(c) != name.trim()) c.name = name.trim();
       if (tone != prev?.$1) {

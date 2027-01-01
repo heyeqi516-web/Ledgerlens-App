@@ -44,14 +44,33 @@ class _ReturnRoute<T> extends PageRouteBuilder<T> {
   void handleCommitBackGesture() {
     // Flutter's default commit restarts the reverse from 1. Preserve
     // the actual controller position and finish the remaining distance.
-    if (isCurrent) navigator?.pop();
+    if (!isCurrent) {
+      _finishCoveredGesture();
+      return;
+    }
+    navigator?.pop();
     if (controller?.isAnimating != true) _end();
+  }
+
+  void _finishCoveredGesture() {
+    // A sheet or another page can open while Android still owns the swipe.
+    // Restore the page underneath it without popping the new destination
+    // or reviving a route that is already leaving the stack.
+    final c = controller;
+    if (isActive && c != null && !c.isAnimating && !c.isCompleted) {
+      c.value = 1;
+    }
+    _end();
   }
 
   @override
   void handleCancelBackGesture() {
+    if (!isCurrent) {
+      _finishCoveredGesture();
+      return;
+    }
     final c = controller;
-    if (!isCurrent || c == null || c.isCompleted) {
+    if (c == null || c.isCompleted) {
       _end();
       return;
     }

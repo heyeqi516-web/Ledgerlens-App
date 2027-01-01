@@ -1,3 +1,5 @@
+import 'hold_harness.dart';
+
 import 'dart:async';
 
 import 'package:flutter/semantics.dart' show SemanticsNode;
@@ -21,11 +23,15 @@ Future<void> _begin(
   WidgetTester t, {
   bool classic = true,
   List<String>? pasteReads,
+  SendJson? transport,
 }) async {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final unexpected = <String>[];
   messenger.setMockMethodCallHandler(device, (call) async {
+    if (call.method == 'serviceToken' && transport != null) {
+      return call.arguments['operation'] == 'exists' ? true : 'fake-key';
+    }
     if (call.method == 'secret') {
       if (call.arguments['operation'] == 'exists') return true;
       unexpected.add('secret ${call.arguments['operation']}');
@@ -50,7 +56,7 @@ Future<void> _begin(
     messenger.setMockMethodCallHandler(SystemChannels.platform, null);
     expect(unexpected, isEmpty);
   });
-  await boot(t, classic: classic);
+  await boot(t, classic: classic, transport: transport);
 }
 
 Future<void> _privacy(WidgetTester t, bool on) async {
@@ -130,6 +136,7 @@ void main() {
       final b = _book(t);
       final coffee = b.templates.firstWhere((v) => v.entry.raw == 1590);
       const cost = '15.90';
+      await selectQuickHold(t);
       await t.longPress(find.byIcon(Icons.add_rounded).first);
       await t.pumpAndSettle();
       expect(_visible(t), contains(cost));
@@ -433,28 +440,45 @@ void main() {
     testWidgets(
       '$style F46 F49 privacy invalidates a pending preview even after showing balances again',
       (t) async {
-        await _begin(t, classic: classic);
+        var sends = 0;
+        await _begin(
+          t,
+          classic: classic,
+          transport: (uri, h, b) async {
+            sends++;
+            return {
+              'choices': [
+                {
+                  'message': {
+                    'content': '{"period":"this_month","fields":["summary"]}',
+                  },
+                },
+              ],
+            };
+          },
+        );
         final state = _owner(t);
         state.online.setAllowed(Online.chat, true);
         state.prefs['respondOnline'] = true;
+        state.prefs['model.deepseek'] = 'deepseek-flash';
         await _search(t, '', classic: classic);
         await tap(t, const Key('action-问助手'));
         await t.tap(find.text('这个月花了多少？').last);
-        await t.pump();
-        await t.pump(const Duration(milliseconds: 550));
-        await t.pump();
-        expect(find.text('确认发送'), findsOneWidget);
+        await t.pumpAndSettle();
+        await tap(t, const Key('preview-summary'));
+        expect(_by('preview-send'), findsOneWidget);
         final cost = classic ? '13089.26' : '5383.50';
         expect(_visible(t).replaceAll(',', ''), contains(cost));
         await _privacy(t, true);
         _private(t, [cost, '这个月花了多少？']);
-        expect(find.text('确认发送'), findsNothing);
+        expect(_by('preview-send'), findsNothing);
         expect(_by('chat-preview-data'), findsNothing);
         await _privacy(t, false);
         await t.pump(const Duration(milliseconds: 230));
-        expect(find.text('确认发送'), findsNothing);
+        expect(_by('preview-send'), findsNothing);
         await back(t);
         expect(_book(t).options['questions'], isNull);
+        expect(sends, 1);
         expect(t.takeException(), isNull);
       },
     );

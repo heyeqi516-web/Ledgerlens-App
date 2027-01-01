@@ -3,7 +3,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
 import 'package:ledger/main.dart'
-    show appVersion, projectRepo, projectSource, BrandCache, Overview;
+    show
+        appVersion,
+        projectRepo,
+        projectSource,
+        BrandCache,
+        Overview,
+        ledgerLocales;
 import 'package:material_ui/material_ui.dart' hide Flow;
 import 'package:ledger/services.dart';
 import 'package:ledger/storage.dart';
@@ -26,6 +32,9 @@ void main() {
       addTearDown(cache.dispose);
       await t.pumpWidget(
         MaterialApp(
+          locale: ledgerLocales.first,
+          supportedLocales: ledgerLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: Overview(
             brands: cache,
             memoryPrefs: prefs,

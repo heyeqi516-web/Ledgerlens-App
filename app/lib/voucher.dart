@@ -636,6 +636,12 @@ class _LedgerLine extends StatelessWidget {
     final memo = e.note.trim();
     final title = e.title.trim().isEmpty ? owner.labelOf(e) : e.title;
     final datedPlan = e.planned && page == 1;
+    final direction = e.transfer ? title.split(' → ') : const <String>[];
+    final showEndpoints =
+        direction.length == 2 &&
+        (tight ||
+            title.length >= 9 ||
+            MediaQuery.textScalerOf(context).scale(1) > 1.1);
     final secondary =
         ticket.subtitle ??
         (datedPlan
@@ -665,23 +671,39 @@ class _LedgerLine extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                style: type(15.6, weight: semibold),
-              ),
-              const SizedBox(height: 6),
+              if (showEndpoints)
+                for (var i = 0; i < direction.length; i++)
+                  Flexible(
+                    child: fitText(
+                      i == 0 ? direction[i] : '→ ${direction[i]}',
+                      type(14.6, weight: semibold, height: 1.17),
+                      alignment: Alignment.centerLeft,
+                    ),
+                  )
+              else
+                Text(
+                  title,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  style: type(15.6, weight: semibold),
+                ),
+              SizedBox(height: showEndpoints ? 3 : 6),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(
-                    child: Text(
-                      secondary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(12.1, color: context.secondary),
-                    ),
+                    child: datedPlan
+                        ? fitText(
+                            secondary,
+                            type(12.5, color: context.secondary),
+                            alignment: Alignment.centerLeft,
+                          )
+                        : Text(
+                            secondary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(12.1, color: context.secondary),
+                          ),
                   ),
                   if (!e.transfer && account != null) ...[
                     const SizedBox(width: 6),

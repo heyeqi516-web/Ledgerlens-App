@@ -214,7 +214,7 @@ void main() {
       await t.longPressAt(left);
       await t.pumpAndSettle();
       expect(control('direct-actions'), findsOneWidget);
-      expect(find.text('长按搜索，直接去哪儿'), findsOneWidget);
+      expect(find.text('长按搜索'), findsOneWidget);
       expect(control('direct-clear'), findsNothing);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();

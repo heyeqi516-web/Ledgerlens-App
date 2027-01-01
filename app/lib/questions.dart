@@ -5,6 +5,40 @@ class FinderIndex {
   final LedgerBook book;
   final int revision;
   final _text = <String, String>{};
+  final _brief = <String, String>{};
+  static final _advanced = RegExp(
+    r'^(本周|这周|本月|这个月|上月|上个月|上周|今天|昨天|明天|今年|#|\d{4}[-./])|\s',
+  );
+
+  // Cache only the small set of fields used while typing in global search.
+  // Dates, account names and free-form filters use the full index on demand.
+  String _headline(Entry e) => _brief.putIfAbsent(
+    e.id,
+    () => [
+      e.title,
+      e.note,
+      e.subtype,
+      book.labelOf(e),
+      book.rootLabel(e),
+      if (e.isRefund) '退款',
+      if (e.incomeLabels case final prior?) prior.title,
+      if (e.occurrence.isNotEmpty) '周期账单',
+    ].join(' ').toLowerCase(),
+  );
+
+  Entries quick(String query, {required bool hide}) {
+    final term = query.trim().toLowerCase();
+    if (term.isEmpty) return const [];
+    if (_advanced.hasMatch(term)) return filter(term, hide: hide);
+    final numeric = number.firstMatch(term.replaceAll(',', ''));
+    if (numeric != null && hide) return const [];
+    final match = numeric == null ? null : _amountRule(numeric);
+    return [
+      for (final row in book.all)
+        if ((match != null && match(row)) || _headline(row).contains(term)) row,
+    ];
+  }
+
   static final spaces = RegExp(r'\s+');
   static final number = RegExp(
     r'^(>=|<=|>|<|=|≤|≥)?[¥￥$]?(\d+(?:\.\d+)?)(?:元)?$',
@@ -19,6 +53,8 @@ class FinderIndex {
       e.kind.label,
       book.rootLabel(e),
       book.labelOf(e),
+      if (e.isRefund) '退款',
+      if (e.incomeLabels case final prior?) prior.title,
       if (e.counts) e.income ? '收入' : '支出',
       if (e.planned) '计划 账单 ${e.cycleLabel}',
       if (e.transfer) '转账 ${book.nameOf(e.to)}',
@@ -37,10 +73,14 @@ class FinderIndex {
     ].join(' ').toLowerCase();
   });
 
-  bool satisfies(Entry e, RegExpMatch m) {
-    final op = m[1];
+  bool Function(Entry) _amountRule(RegExpMatch m) {
+    final op = m[1], value = m[2]!;
+    final amounts = <String, int?>{};
     bool ok(int n, String unit) {
-      final amount = parseUnits(m[2]!, places(unit));
+      final amount = amounts.putIfAbsent(
+        unit,
+        () => parseUnits(value, places(unit)),
+      );
       if (amount == null) return false;
       return switch (op) {
         '>' => n > amount,
@@ -51,23 +91,25 @@ class FinderIndex {
       };
     }
 
-    if (ok(e.raw.abs(), e.unit) ||
-        e.transfer && ok(e.received.abs(), e.targetUnit)) {
-      return true;
-    }
-    if (e.unit != 'CNY') {
-      final cny = e.planned
-          ? book.convert(e.raw, e.unit)
-          : e.hasQuote
-          ? e.fen
-          : null;
-      if (cny != null && ok(cny.abs(), 'CNY')) return true;
-    }
-    if (book.base == 'CNY' || book.base == e.unit) return false;
-    final shown = e.planned
-        ? book.convert(e.raw, e.unit, book.base)
-        : book.postedValue(e);
-    return shown != null && ok(shown.abs(), book.base);
+    return (e) {
+      if (ok(e.raw.abs(), e.unit) ||
+          e.transfer && ok(e.received.abs(), e.targetUnit)) {
+        return true;
+      }
+      if (e.unit != 'CNY') {
+        final cny = e.planned
+            ? book.convert(e.raw, e.unit)
+            : e.hasQuote
+            ? e.fen
+            : null;
+        if (cny != null && ok(cny.abs(), 'CNY')) return true;
+      }
+      if (book.base == 'CNY' || book.base == e.unit) return false;
+      final shown = e.planned
+          ? book.convert(e.raw, e.unit, book.base)
+          : book.postedValue(e);
+      return shown != null && ok(shown.abs(), book.base);
+    };
   }
 
   Entries filter(String query, {bool hide = false, Entries? rows}) {
@@ -80,7 +122,7 @@ class FinderIndex {
       final numeric = number.firstMatch(token);
       if (numeric != null) {
         if (hide) return [];
-        accept.add((e) => satisfies(e, numeric));
+        accept.add(_amountRule(numeric));
         continue;
       }
       final day = parseDate(token);
@@ -133,6 +175,73 @@ class Answer {
 }
 
 extension LedgerQuestions on LedgerBook {
+  static final _asksBudget = RegExp('预算|每天能花|日均可用|超支|还能花');
+
+  // A filtered category need not have the coverage of its whole period.
+  PriceCoverage postedCoverage(Iterable<Entry> rows) {
+    int missing = 0, estimated = 0;
+    for (final row in rows) {
+      if (missingPosted(row)) {
+        missing++;
+      } else if (estimatesPosted(row)) {
+        estimated++;
+      }
+    }
+    return (missing: missing, estimated: estimated);
+  }
+
+  (Account?, Category?) questionTargets(String s) {
+    final accountsByLength = [...accounts]
+      ..sort((a, b) => b.name.length.compareTo(a.name.length));
+    final account = accountsByLength
+        .where((a) => s.contains(a.name.toLowerCase()))
+        .firstOrNull;
+    final cats = [...categories]
+      ..sort((a, b) => b.name.length.compareTo(a.name.length));
+    final cat = cats
+        .where(
+          (c) =>
+              s.contains(c.name.toLowerCase()) &&
+              !['收入', '其他'].contains(c.name),
+        )
+        .firstOrNull;
+    return (account, cat);
+  }
+
+  String questionMerchant(String s, Account? account, Category? cat) {
+    // Recognise a merchant outside this period too. An empty month for
+    // that merchant must not fall back to the whole ledger. A default
+    // title matching the category must not hide its other merchants.
+    String merchant = '';
+    for (final e in records.values) {
+      final title = e.title;
+      if (!e.counts ||
+          title.length < 2 ||
+          title.length <= merchant.length ||
+          title == cat?.name ||
+          title == account?.name ||
+          const {'收入', '支出', '其他', '收支', '记账', '消费'}.contains(title) ||
+          !s.contains(title.toLowerCase())) {
+        continue;
+      }
+      merchant = title;
+    }
+    return merchant;
+  }
+
+  bool matchesSubject(
+    Entry e,
+    Account? account,
+    Category? cat,
+    String merchant,
+  ) =>
+      (account == null || e.account == account.id) &&
+      (merchant.isNotEmpty
+          ? e.title == merchant
+          : cat == null ||
+                categoryKey(e) == cat.id ||
+                category(categoryKey(e))?.parent == cat.id);
+
   DaySpan questionPeriod(String question) =>
       questionPeriodIfValid(question) ?? statement(0);
 
@@ -216,9 +325,13 @@ extension LedgerQuestions on LedgerBook {
     ]) {
       if (s.contains(pair.$1)) return DaySpan(pair.$2, pair.$2);
     }
-    if (s.contains('上上月')) return statement(0, shift: -2);
-    if (s.contains('上月') || s.contains('上个月')) return statement(0, shift: -1);
-    if (s.contains('下月') || s.contains('下个月')) return statement(0, shift: 1);
+    // Relative budget months are calendar months, even before payday.
+    DaySpan month(int shift) => _asksBudget.hasMatch(s)
+        ? Period.month.at(0, shift: shift)
+        : statement(0, shift: shift);
+    if (s.contains('上上月')) return month(-2);
+    if (s.contains('上月') || s.contains('上个月')) return month(-1);
+    if (s.contains('下月') || s.contains('下个月')) return month(1);
     if (s.contains('上周') || s.contains('上星期')) {
       return rangeFor(Period.week, shift: -1);
     }
@@ -235,7 +348,7 @@ extension LedgerQuestions on LedgerBook {
         0,
       );
     }
-    return statement(0);
+    return month(0);
   }
 
   Answer answer(String question, {bool hidden = false, SpendingIndex? cached}) {
@@ -252,9 +365,9 @@ extension LedgerQuestions on LedgerBook {
         ('预算', '每月预算'),
         ('助手|服务商|模型|密钥', '助手设置'),
         ('提醒|通知', '账单提醒'),
-        ('周期|订阅|定期', '周期账单'),
+        ('周期|订阅|定期|[待代]扣', '周期账单'),
+        ('洞察|建议', '建议'),
         ('汇率|币价|外币', '汇率与币价'),
-        ('天气|定位|城市', '天气'),
         ('外观|深色|颜色|布局', '外观'),
         ('网络|联网', '联网'),
         ('模板|随手', '随手记'),
@@ -319,21 +432,8 @@ extension LedgerQuestions on LedgerBook {
       );
     }
 
-    final accountsByLength = [...accounts]
-      ..sort((a, b) => b.name.length.compareTo(a.name.length));
-    final account = accountsByLength
-        .where((a) => s.contains(a.name.toLowerCase()))
-        .firstOrNull;
-    final cats = [...categories]
-      ..sort((a, b) => b.name.length.compareTo(a.name.length));
-    final cat = cats
-        .where(
-          (c) =>
-              s.contains(c.name.toLowerCase()) &&
-              !['收入', '其他'].contains(c.name),
-        )
-        .firstOrNull;
-    if (has('预算|每天能花|日均可用|超支|还能花')) {
+    final (account, cat) = questionTargets(s);
+    if (_asksBudget.hasMatch(s)) {
       final weekly = has('周|星期');
       final destination = weekly
           ? '每周预算'
@@ -351,18 +451,19 @@ extension LedgerQuestions on LedgerBook {
           action: destination,
         );
       }
-      final entries = stats
-          .rows(b.span, flow: Flow.expense)
-          .where(
-            (e) =>
-                cat == null ||
-                weekly ||
-                categoryKey(e) == cat.id ||
-                category(categoryKey(e))?.parent == cat.id,
-          )
-          .toList();
-      return figures(
-        '${b.span.label}，${weekly ? '' : cat?.name ?? ''}预算 ${money(b.limit)}，已花 ${money(b.spent)}，${b.over ? '超出' : '剩余'} ${money(b.left.abs())}。${!b.over && b.span.contains(0) ? '每天可用 ${money(b.perDay!)}。' : ''}',
+      final entries = budgetRows(
+        b.span,
+        categoryId: weekly ? null : cat?.id,
+        candidates: stats.rows(b.span, flow: Flow.expense),
+      ).toList();
+      final prices = postedCoverage(entries);
+      final label =
+          '${b.span.label}，${weekly ? '' : cat?.name ?? ''}预算 ${money(b.limit)}';
+      String priced(int amount) => prices.describe(money(amount));
+      return Answer(
+        prices.missing > 0
+            ? '$label，${prices.note}，暂无法计算剩余金额。'
+            : '$label，已花 ${priced(b.spent)}，${b.over ? '超出' : '剩余'} ${priced(b.left.abs())}。${!b.over && b.span.contains(0) ? '每天可用 ${priced(b.perDay!)}。' : ''}',
         span: b.span,
         rows: entries,
         action: destination,
@@ -402,17 +503,17 @@ extension LedgerQuestions on LedgerBook {
         action: claim ? '别人欠我' : '欠款',
       );
     }
-    if (has('待扣|待收|周期|订阅|计划|即将|固定支出')) {
+    if (has('[待代]扣|待收|周期|订阅|计划|即将|固定支出')) {
       final costs = plans.values
           .where(
             (p) => p.intent == Flow.expense && !p.paused && nextDue(p) != null,
           )
           .toList();
       final next =
-          has('待扣|待收|计划|即将')
+          has('[待代]扣|待收|计划|即将')
                 ? nextBills.reversed
                       .where((e) => !has('待收') || e.intent == Flow.income)
-                      .where((e) => !has('待扣') || e.intent == Flow.expense)
+                      .where((e) => !has('[待代]扣') || e.intent == Flow.expense)
                       .toList()
                 : [
                     for (final p in costs.where((p) => p.repeat != Repeat.once))
@@ -435,36 +536,17 @@ extension LedgerQuestions on LedgerBook {
         rows: transfers,
       );
     }
-    // Recognise a merchant outside this period too. An empty month for
-    // that merchant must not fall back to the whole ledger. A default
-    // title matching the category must not hide its other merchants.
-    String merchant = '';
-    for (final e in records.values) {
-      final title = e.title;
-      if (!e.counts ||
-          title.length < 2 ||
-          title.length <= merchant.length ||
-          title == cat?.name ||
-          title == account?.name ||
-          const {'收入', '支出', '其他', '收支', '记账', '消费'}.contains(title) ||
-          !s.contains(title.toLowerCase())) {
-        continue;
-      }
-      merchant = title;
-    }
+    final merchant = questionMerchant(s, account, cat);
     final income = has('收入|赚|工资|进账') && !has('收支') || cat?.income == true;
     final flow = income ? Flow.income : Flow.expense;
     bool test(Entry e) =>
-        (account == null || e.account == account.id) &&
-        (merchant.isNotEmpty
-            ? e.title == merchant
-            : cat != null
-            ? categoryKey(e) == cat.id ||
-                  category(categoryKey(e))?.parent == cat.id
-            : !has('外卖') ||
-                  e.title.contains('外卖') ||
-                  e.note.contains('外卖') ||
-                  e.subtype.contains('外卖'));
+        matchesSubject(e, account, cat, merchant) &&
+        (cat != null ||
+            merchant.isNotEmpty ||
+            !has('外卖') ||
+            e.title.contains('外卖') ||
+            e.note.contains('外卖') ||
+            e.subtype.contains('外卖'));
     late final filtered = rows.where((e) => e.flow == flow && test(e)).toList();
     if (has('最大|最高|最多|排行|前几|大头|排名')) {
       if (filtered.isEmpty) return Answer('${span.label} 暂无相关流水。', span: span);

@@ -13,6 +13,147 @@ const _plastics = [
   (Color(0xff403e48), Color(0xff141318)),
 ];
 
+// ID-1 card proportions. Only the full card follows this ratio, not the
+// small account summary or the strip exposed by the card in front of it.
+const _passHeight = 53.98 / 85.60;
+double _passRadius(double width) => width * (3.18 / 85.60);
+
+// A crop belongs to one card or one unsaved draft, never the public logo
+// cache. Reuse its compressed bytes across reorder, lift and peel frames.
+// Weak owners allow a replaced account or abandoned draft to be collected.
+class _PassPhoto extends StatelessWidget {
+  const _PassPhoto(this.owner, this.encoded);
+  final Object owner;
+  final String encoded;
+  static final _photos = Expando<({String source, MemoryImage provider})>();
+
+  @override
+  Widget build(BuildContext context) {
+    var photo = _photos[owner];
+    if (photo == null || photo.source != encoded) {
+      photo = (source: encoded, provider: MemoryImage(base64Decode(encoded)));
+      _photos[owner] = photo;
+    }
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xa306101e),
+            Color(0x6806101e),
+            Color(0x9206101e),
+            Color(0xb806101e),
+          ],
+          stops: [0, .35, .54, 1],
+        ),
+      ),
+      child: Image(
+        key: const Key('pass-cover'),
+        image: photo.provider,
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        excludeFromSemantics: true,
+        errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xff354150)),
+      ),
+    );
+  }
+}
+
+class _NetworkName extends StatelessWidget {
+  const _NetworkName(this.network, this.ink, {this.inList = false});
+  final CardNetwork network;
+  final Color ink;
+  final bool inList;
+
+  // New square Amex artwork carries its own white lettering on brand blue.
+  static bool imageIsLegacyAmex(Uint8List bytes) =>
+      bytes.length >= 24 &&
+      ByteData.sublistView(bytes).getUint32(16) !=
+          ByteData.sublistView(bytes).getUint32(20);
+
+  @override
+  Widget build(BuildContext context) {
+    final cache = _cacheOf(context);
+    final fallback = inList
+        ? Center(
+            child: Icon(
+              network == CardNetwork.none
+                  ? Icons.block_rounded
+                  : Icons.credit_card_rounded,
+              color: ink,
+              size: 20,
+            ),
+          )
+        : fitText(
+            context.uiLabel(network.label),
+            type(15.2, color: ink, weight: strong),
+            alignment: Alignment.centerRight,
+          );
+    if (cache == null || network == CardNetwork.none) return fallback;
+    final mark = networkEmblems.firstWhere((e) => e.network == network);
+    cache.request(mark);
+    final darkSurface = inList ? context.dark : ink == Colors.white;
+    return ValueListenableBuilder<Uint8List?>(
+      valueListenable: cache.slot(mark),
+      builder: (ctx, bytes, _) {
+        if (bytes == null) return fallback;
+        final image = Image.memory(
+          bytes,
+          key: Key('card-mark-${network.name}'),
+          filterQuality: FilterQuality.high,
+          width: inList ? 52 : 72,
+          height: inList ? 32 : 36,
+          fit: BoxFit.contain,
+          alignment: inList ? Alignment.center : Alignment.centerRight,
+          color: switch (network) {
+            CardNetwork.amex when !darkSurface && imageIsLegacyAmex(bytes) =>
+              const Color(0xff006fcf),
+            CardNetwork.visa when darkSurface => Colors.white,
+            _ => null,
+          },
+          excludeFromSemantics: inList,
+          semanticLabel: ctx.uiLabel(network.label),
+          errorBuilder: (_, _, _) => fallback,
+        );
+        return Align(
+          alignment: inList ? Alignment.center : Alignment.centerRight,
+          child: network == CardNetwork.discover && darkSurface
+              ? ColorFiltered(
+                  // Lift neutral letters to white without bleaching the
+                  // orange (231,120,43) disc. Alpha is unchanged.
+                  colorFilter: const ColorFilter.matrix([
+                    -.13,
+                    0,
+                    .13,
+                    0,
+                    255,
+                    -1.13,
+                    1,
+                    .13,
+                    0,
+                    255,
+                    -1.13,
+                    0,
+                    1.13,
+                    0,
+                    255,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                  ]),
+                  child: image,
+                )
+              : image,
+        );
+      },
+    );
+  }
+}
+
 class _AccountEmblem extends StatelessWidget {
   const _AccountEmblem(
     this.card,
@@ -25,6 +166,12 @@ class _AccountEmblem extends StatelessWidget {
   final bool clipGlyph;
   @override
   Widget build(BuildContext context) {
+    if (card.type.receivableOrDebt) {
+      if (card.emblem.isNotEmpty) {
+        return BrandTile.stored(card.emblem, size);
+      }
+      return _loanArt(context, card.name, _loanLook(card), size);
+    }
     final style = card.style % _plastics.length;
     final ink = switch (style) {
       6 => const Color(0xff188afe),
@@ -32,12 +179,25 @@ class _AccountEmblem extends StatelessWidget {
       4 => const Color(0xff282531),
       _ => _plastics[style].$2,
     };
-    final id = card.icon >= 16 ? card.icon : _issuerMatch(card.name);
+    final bank = card.bank;
+    if (bank != null &&
+        bank.isNotEmpty &&
+        card.icon == 33 &&
+        card.emblem.isEmpty &&
+        _bankIcon(bank) == 33) {
+      return _BankLogo(bank, size);
+    }
+    // Only old cards used a name as a fallback for the issuing bank.
+    // Explicitly choosing “None” must survive an issuer-like nickname.
+    final separate = bank != null && (card.type.isBankCard || bank.isNotEmpty);
+    final id = card.icon >= 16 || separate
+        ? card.icon
+        : _issuerMatch(card.name);
     return _Mark(
       id < 0 ? card.icon : id,
       size,
       photo: card.emblem,
-      brandName: card.name,
+      brandName: separate ? '' : card.name,
       tint: ink,
       clipGlyph: clipGlyph,
     );
@@ -73,7 +233,8 @@ class _AccountPassState extends State<_AccountPass>
     duration: const Duration(milliseconds: 380),
     value: locked ? 0 : 1,
   );
-  bool touched = false, interrupted = false, dragging = false;
+  final touched = ValueNotifier<bool>(false);
+  bool interrupted = false, dragging = false;
   int lastNotch = 0;
   // Allow a little travel to engage the tab before the first of six stops.
   // Only direct finger movement can advance it, never the settling spring.
@@ -196,6 +357,7 @@ class _AccountPassState extends State<_AccountPass>
   @override
   void dispose() {
     stopDrag(rebuild: false);
+    touched.dispose();
     _curl?.dispose();
     super.dispose();
   }
@@ -248,10 +410,13 @@ class _AccountPassState extends State<_AccountPass>
     }
     final style = a.style % _plastics.length;
     final bottom = _plastics[style].$2;
-    final light = _palePlastic(style), small = widget.small;
+    final photo = a.cardImage.isNotEmpty && !host.hidden;
+    final light = !photo && _palePlastic(style), small = widget.small;
     final fg = light ? const Color(0xff24354b) : Colors.white;
     final secondary = fg.withValues(alpha: light ? .68 : .82);
-    final radius = small ? 23.0 : _walletRadius;
+    final radius = small
+        ? 23.0
+        : _passRadius(math.min(460, MediaQuery.sizeOf(context).width - 32));
     final activity = host.book.cardActivity(a);
     final amount = a.track ? host.book.balance(a.id) : -activity.spent;
     final gap = host.gapCards[a];
@@ -263,17 +428,40 @@ class _AccountPassState extends State<_AccountPass>
         : '余额';
     final blocked = locked || host.hidden;
     final alert = gap?.firstShortage;
+    // Only tracked, non-debt accounts participate in fundingGaps. A card
+    // activity can also be a transfer, income or a bill beyond that horizon.
+    final coveredBills =
+        a.track &&
+        !credit &&
+        !a.archived &&
+        !a.type.receivableOrDebt &&
+        next != null &&
+        next.intent == Flow.expense &&
+        activity.pendingCount > 0 &&
+        !(next.settleCny && next.fen == 0);
     final status = alert != null
         ? '${shortDate(dateAt(alert))}不足'
         : credit && a.dueDay > 0
         ? '${shortDate(nextCardDue(a.dueDay))}还款'
+        : coveredBills
+        ? '账单够扣到下月底'
+        : next != null
+        ? switch (next.intent) {
+            Flow.income => '下笔待收',
+            Flow.transfer => next.to == a.id ? '下笔转入' : '下笔转出',
+            _ => '下笔待扣',
+          }
         : !a.track
         ? '不计余额'
-        : next == null
-        ? '余额正常'
-        : '账单够扣到下月底';
+        : credit
+        ? '暂无待办'
+        : '余额正常';
     String detail() => next == null
-        ? (blocked ? '保护膜已覆盖$label' : '本月支出 ${cash(activity.spent, a.unit)}')
+        ? host.hidden
+              ? '金额已隐藏'
+              : locked
+              ? '保护膜已覆盖$label'
+              : '本月支出 ${cash(activity.spent, a.unit)}'
         : alert != null
         ? '下一笔  ${next.title}'
         : '下一笔 ${shortDate(dateAt(next.day))} · ${next.title}';
@@ -307,40 +495,32 @@ class _AccountPassState extends State<_AccountPass>
       return '${estimate ? '估算' : '≈'} $sign${cash(value.abs(), book.base)}';
     }
 
-    final converted = conversion();
+    late final converted = conversion();
     // The deck changes constraints on every tick. Only recompute the geometry
     // in LayoutBuilder. Reuse text, photo, paint and controls until pass data
     // changes, and never mount the concealed body in the resting fan.
     final nested = !small && widget.compact;
-    final shadow = BoxShadow(
-      color: bottom.withValues(
-        alpha: nested
-            ? .045
-            : context.dark
-            ? .27
-            : .24,
-      ),
-      blurRadius: nested
-          ? 9
-          : small
-          ? 13
-          : 22,
-      offset: Offset(
-        0,
-        nested
-            ? 3
-            : small
-            ? 6
-            : 10,
-      ),
-    );
-    final coated = !small && (locked || enabled);
+    // Six or more cards can fold on the same frame. A shared faint
+    // shadow lets all of them use one nine-slice texture at that point.
+    final shadow = nested
+        ? const BoxShadow(
+            color: Color(0x0c142038),
+            blurRadius: 9,
+            offset: Offset(0, 3),
+          )
+        : BoxShadow(
+            color: bottom.withValues(alpha: context.dark ? .27 : .24),
+            blurRadius: small ? 13 : 22,
+            offset: Offset(0, small ? 6 : 10),
+          );
+    final coated = !small && !photo && (locked || enabled);
     final plastic = Positioned.fill(
       child: coated
           ? CustomPaint(
               painter: _WalletShell(
                 style,
                 shadow,
+                radius,
                 enabled ? curl : null,
                 widget.lift,
                 pull,
@@ -353,12 +533,17 @@ class _AccountPassState extends State<_AccountPass>
               painter: small
                   ? _PaperShadows(radius, shadow, null)
                   : _PassShadow(shadow),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: _plasticGradient(style),
-                  borderRadius: cut,
-                ),
-              ),
+              child: photo
+                  ? ClipRRect(
+                      borderRadius: cut,
+                      child: _PassPhoto(a, a.cardImage),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: _plasticGradient(style),
+                        borderRadius: cut,
+                      ),
+                    ),
             ),
     );
     final rim = Positioned.fill(
@@ -422,70 +607,17 @@ class _AccountPassState extends State<_AccountPass>
     late final caption = Row(
       children: [
         Text(label, style: type(12.5, color: secondary)),
-        const SizedBox(width: 6),
-        Icon(
-          locked
-              ? Icons.note_outlined
-              : host.hidden
-              ? Icons.visibility_off_outlined
-              : Icons.visibility_outlined,
-          color: secondary,
-          size: 14,
-        ),
-        const Spacer(),
-        if (credit)
-          SizedBox(
-            width: 41,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                for (int i = 0; i < 2; i++)
-                  Positioned(
-                    left: i * 15.5,
-                    child: Container(
-                      width: 25,
-                      height: 25,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i == 0
-                            ? const Color(0xccef5260)
-                            : const Color(0xe9ffbd4f),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+        if (a.network != CardNetwork.none) const SizedBox(width: 8),
+        if (a.network != CardNetwork.none)
+          Expanded(child: _NetworkName(a.network, fg)),
       ],
     );
     late final money = Align(
       alignment: Alignment.centerLeft,
       child: blocked
-          ? enabled && locked
-                ? Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: small ? 8 : 12,
-                      vertical: small ? 5 : 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: (light ? const Color(0xff6289df) : Colors.white)
-                          .withValues(alpha: .15),
-                      borderRadius: BorderRadius.circular(small ? 8 : 12),
-                      border: Border.all(color: fg.withValues(alpha: .19)),
-                    ),
-                    child: fitText(
-                      small ? '←  撕膜查看' : '←  滑动撕膜查看$label',
-                      type(
-                        12.4,
-                        color: light ? const Color(0xff30528d) : fg,
-                        weight: FontWeight.w500,
-                      ),
-                    ),
-                  )
-                : fitText('••••', type(25, color: fg))
+          ? fitText('••••', type(small ? 21 : 25, color: fg))
           : GestureDetector(
-              onTap: enabled ? () => toggle(false) : null,
+              onTap: enabled && small ? () => toggle(false) : null,
               child: Amount(
                 amount.abs(),
                 unit: a.unit,
@@ -497,76 +629,175 @@ class _AccountPassState extends State<_AccountPass>
               ),
             ),
     );
-    final statusInk = alert != null && light ? const Color(0xffa64537) : fg;
-    late final footer = Positioned(
-      left: small ? 14 : 19,
-      right: small ? 11 : 19,
-      bottom: small ? 13 : 17,
-      height: small ? 19 : 28,
-      child: Row(
-        children: [
-          Expanded(
-            flex: 5,
+    Widget grip(double w, double height) {
+      final span = height * (small ? .68 : .76);
+      final edge = small ? w * .47 + 8 : 52.0;
+      final edgeHeight = small ? span : math.min(82.0, span);
+      void begin(DragStartDetails d, {bool vertical = false}) {
+        if (dragging ||
+            !_canTrack ||
+            host.activePointers.length != 1 ||
+            !TickerMode.valuesOf(context).enabled ||
+            ModalRoute.isCurrentOf(context) != true) {
+          return;
+        }
+        _route = ModalRoute.of(context);
+        _gesture = _identity;
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          _ink = _balanceInk(context, amount, sign, a.unit, small, fg);
+        }
+        dragging = true;
+        WidgetsBinding.instance.addObserver(this);
+        WidgetsBinding.instance.pointerRouter.addGlobalRoute(_otherPointer);
+        curl.stop();
+        final reach = vertical ? span : edgeHeight;
+        pull.begin(d.localPosition, height, reach, curl.value, vertical);
+        lastNotch = notch;
+        setState(() {});
+      }
+
+      void update(DragUpdateDetails d) {
+        if (!_currentDrag) return _interrupt();
+        curl.value = pull.update(d.localPosition, w, height);
+        if (notch > lastNotch) {
+          lastNotch = notch;
+          host.tick();
+        }
+      }
+
+      void finish(DragEndDetails d) {
+        if (!_currentDrag) return _interrupt();
+        final speed = d.primaryVelocity ?? 0;
+        final opening = pull.vertical ? speed * pull.direction : -speed;
+        if (curl.value >= .60 || (curl.value > .26 && opening > 950)) {
+          toggle(true);
+        } else {
+          cancel();
+        }
+      }
+
+      // The right side accepts pulls in either vertical direction. Only the
+      // physical tab owns a sideways peel, so a normal swipe across the face
+      // still turns the pass. The centre and left scroll the page freely.
+      return Positioned(
+        right: small ? -8 : 0,
+        top: (height - span) / 2,
+        width: small ? edge : math.max(edge, w * .43),
+        height: span,
+        child: Semantics(
+          button: true,
+          label: '撕开保护膜查看$label',
+          onTap: () => toggle(true),
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
+            onVerticalDragStart: (d) => begin(d, vertical: true),
+            onVerticalDragUpdate: update,
+            onVerticalDragEnd: finish,
+            onVerticalDragCancel: () {
+              if (pull.vertical) cancel();
+            },
             child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: small
-                    ? EdgeInsets.zero
-                    : const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                decoration: BoxDecoration(
-                  color: small ? null : Colors.white.withValues(alpha: .15),
-                  borderRadius: BorderRadius.circular(14),
+              alignment: Alignment.centerRight,
+              child: SizedBox(
+                width: edge,
+                height: edgeHeight,
+                child: GestureDetector(
+                  key: Key('peel-${a.id}'),
+                  excludeFromSemantics: true,
+                  behavior: HitTestBehavior.opaque,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onHorizontalDragStart: begin,
+                  onHorizontalDragUpdate: update,
+                  onHorizontalDragEnd: finish,
+                  onHorizontalDragCancel: () {
+                    if (!pull.vertical) cancel();
+                  },
                 ),
-                child: small
-                    ? fitText(
-                        status,
-                        type(12.7, color: secondary, weight: semibold),
-                      )
-                    : FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              alert != null
-                                  ? Icons.warning_amber_rounded
-                                  : Icons.check_circle_outline_rounded,
-                              color: statusInk,
-                              size: 14,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              status,
-                              style: type(
-                                12.3,
-                                color: statusInk,
-                                weight: semibold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
               ),
             ),
           ),
-          if (!small) ...[
-            const SizedBox(width: 6),
-            Expanded(
-              flex: 3,
-              child: Semantics(
-                label: detail(),
-                excludeSemantics: true,
-                child: fitText(
-                  next == null ? detail() : shortDate(dateAt(next.day)),
-                  type(12.5, color: secondary),
-                  alignment: Alignment.centerRight,
-                ),
+        ),
+      );
+    }
+
+    final statusInk = alert != null && light ? const Color(0xffa64537) : fg;
+    late final footer = Row(
+      children: [
+        Expanded(
+          flex: 5,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: small
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: small ? null : Colors.white.withValues(alpha: .15),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: small
+                  ? fitText(
+                      status,
+                      type(12.7, color: secondary, weight: semibold),
+                    )
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            alert != null
+                                ? Icons.warning_amber_rounded
+                                : coveredBills || (next == null && !credit)
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.schedule_rounded,
+                            color: statusInk,
+                            size: 14,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            status,
+                            style: type(
+                              12.3,
+                              color: statusInk,
+                              weight: semibold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        ),
+        if (!small) ...[
+          const SizedBox(width: 6),
+          Expanded(
+            flex: 3,
+            child: Semantics(
+              label: detail(),
+              excludeSemantics: true,
+              child: fitText(
+                next == null
+                    ? detail()
+                    : !host.hidden && next.day == alert
+                    ? next.title
+                    : shortDate(dateAt(next.day)),
+                type(12.5, color: secondary),
+                alignment: Alignment.centerRight,
               ),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
+    // In the fan and packet most passes have only an issuer strip. Keep
+    // its widget tree across layout ticks. The render objects still receive
+    // the exact changing constraints, including those for photos and shadows.
+    Widget? strip;
+    (bool, bool)? stripMode;
     return Listener(
       onPointerDown: (_) => interrupted = false,
       onPointerCancel: (_) {
@@ -577,23 +808,50 @@ class _AccountPassState extends State<_AccountPass>
         behavior: HitTestBehavior.opaque,
         onTap: widget.pressed,
         onLongPress: widget.small ? () => host.accountActions(a) : null,
-        onTapDown: (_) {
-          if (!host.reduce) setState(() => touched = true);
-        },
-        onTapCancel: () {
-          if (touched) setState(() => touched = false);
-        },
-        onTapUp: (_) {
-          if (touched) setState(() => touched = false);
-        },
-        child: AnimatedScale(
-          duration: Duration(milliseconds: host.reduce ? 0 : 115),
-          scale: touched ? .987 : 1,
+        onTapDown: (_) => touched.value = !host.reduce,
+        onTapCancel: () => touched.value = false,
+        onTapUp: (_) => touched.value = false,
+        // A press changes only the transform. Keep the balance, laminate
+        // and photo in place until the actual card state changes.
+        child: ValueListenableBuilder<bool>(
+          valueListenable: touched,
+          builder: (_, down, face) => AnimatedScale(
+            duration: Duration(milliseconds: host.reduce ? 0 : 115),
+            scale: down && !host.reduce ? .987 : 1,
+            child: face,
+          ),
           child: LayoutBuilder(
             builder: (ctx, box) {
               final w = box.maxWidth, h = box.maxHeight;
-              final height = small ? h : w * .629;
-              final moneyOrigin = Offset(
+              final height = small ? h : w * _passHeight;
+              // Slide the printed face behind the packet, retaining the
+              // footer baseline. Anchoring it to the *visible* height would
+              // sweep the badge up through the balance mid-transition.
+              final clip =
+                  small ||
+                  w < 248 ||
+                  (widget.compact ? h < 60 : h < height - .5);
+              final fullHeader = small || h >= 67;
+              final body =
+                  !widget.compact &&
+                  h > (small ? 77 : height * .445 + 28) &&
+                  !(widget.occluded && (lineBalance || blocked));
+              // Reveal the printed details a line at a time as they clear
+              // the packet lip. No extra opacity layers at rest.
+              Widget printed(Widget row, double bottom) {
+                if (small) return row;
+                final visible = h >= height - .5 || h >= bottom + 12;
+                if (!visible && h <= bottom) return const SizedBox.shrink();
+                return _PassPrint(
+                  visible ? 255 : ((h - bottom) * 255 / 12).round(),
+                  row,
+                );
+              }
+
+              final headerOnly = !small && !enabled && !body;
+              final mode = (clip, fullHeader);
+              if (headerOnly && stripMode == mode) return strip!;
+              late final moneyOrigin = Offset(
                 small ? 14 : 19,
                 height * (small ? .45 : .543),
               );
@@ -601,14 +859,7 @@ class _AccountPassState extends State<_AccountPass>
               final window = _ink != null
                   ? _InkWindow(curl, pull, Size(w, h), moneyOrigin)
                   : null;
-              // The header, body and badge are inset. Only crop the whole
-              // stack while it is being compressed past those insets. The
-              // amount row ends at .543 * height + 39 with 17 to spare.
-              final clip =
-                  small ||
-                  w < 248 ||
-                  (widget.compact ? h < 60 : h < height * .543 + 56);
-              return Stack(
+              final face = Stack(
                 clipBehavior: Clip.none,
                 children: [
                   plastic,
@@ -627,7 +878,12 @@ class _AccountPassState extends State<_AccountPass>
                             left: small ? 14 : 19,
                             right: small ? 10 : 19,
                             top: 0,
-                            height: small ? 54 : math.min(67, h),
+                            height: small
+                                ? 54
+                                : fullHeader
+                                ? 67
+                                : null,
+                            bottom: fullHeader ? null : 0,
                             child: header,
                           ),
                           if (widget.occluded && lineBalance)
@@ -642,15 +898,14 @@ class _AccountPassState extends State<_AccountPass>
                                 label: '$label\n••••\n$status\n${detail()}',
                               ),
                             )
-                          else if (!widget.compact &&
-                              h > (small ? 77 : 108)) ...[
+                          else if (body) ...[
                             if (!small)
                               Positioned(
                                 left: 19,
                                 right: 19,
-                                top: height * .445,
-                                height: 22,
-                                child: caption,
+                                top: height * .445 - 6,
+                                height: 34,
+                                child: printed(caption, height * .445 + 28),
                               ),
                             Positioned(
                               left: moneyOrigin.dx,
@@ -660,7 +915,7 @@ class _AccountPassState extends State<_AccountPass>
                               top: moneyOrigin.dy,
                               height: small ? 29 : 39,
                               child: window == null
-                                  ? money
+                                  ? printed(money, moneyOrigin.dy + 39)
                                   : CustomPaint(
                                       key: const Key('film-preview'),
                                       willChange: true,
@@ -678,7 +933,7 @@ class _AccountPassState extends State<_AccountPass>
                                       ),
                                     ),
                             ),
-                            if (converted != null)
+                            if (converted != null && h > moneyOrigin.dy + 39)
                               Positioned(
                                 top: height * .57,
                                 height: 24,
@@ -690,7 +945,14 @@ class _AccountPassState extends State<_AccountPass>
                                   alignment: Alignment.centerRight,
                                 ),
                               ),
-                            footer,
+                            if (small || h > height - 17)
+                              Positioned(
+                                left: small ? 14 : 19,
+                                right: small ? 11 : 19,
+                                top: small ? h - 32 : height - 45,
+                                height: small ? 19 : 28,
+                                child: printed(footer, height - 17),
+                              ),
                           ],
                         ],
                       ),
@@ -706,85 +968,60 @@ class _AccountPassState extends State<_AccountPass>
                         ),
                       ),
                     ),
-                  if (enabled && locked)
-                    Positioned(
-                      right: small ? -8 : -15,
-                      top: height * .28,
-                      width: w * .47 + (small ? 8 : 15),
-                      height: height * .48,
-                      child: Semantics(
-                        button: true,
-                        label: '撕开保护膜查看$label',
-                        onTap: () => toggle(true),
-                        child: GestureDetector(
-                          key: Key('peel-${a.id}'),
-                          // A touch on the tab belongs to the sheet. It should
-                          // neither open a menu nor collapse the wallet.
-                          excludeFromSemantics: true,
-                          onTap: () {},
-                          behavior: HitTestBehavior.opaque,
-                          dragStartBehavior: DragStartBehavior.down,
-                          onHorizontalDragStart: (d) {
-                            if (dragging ||
-                                !_canTrack ||
-                                host.activePointers.length != 1 ||
-                                !TickerMode.valuesOf(context).enabled ||
-                                ModalRoute.isCurrentOf(context) != true) {
-                              return;
-                            }
-                            _route = ModalRoute.of(context);
-                            _gesture = _identity;
-                            if (WidgetsBinding.instance.lifecycleState ==
-                                AppLifecycleState.resumed) {
-                              _ink = _balanceInk(
-                                context,
-                                amount,
-                                sign,
-                                a.unit,
-                                small,
-                                fg,
-                              );
-                            }
-                            dragging = true;
-                            WidgetsBinding.instance.addObserver(this);
-                            WidgetsBinding.instance.pointerRouter
-                                .addGlobalRoute(_otherPointer);
-                            curl.stop();
-                            pull.begin(d.localPosition, height, curl.value);
-                            lastNotch = notch;
-                            setState(() {});
-                          },
-                          onHorizontalDragUpdate: (d) {
-                            if (!_currentDrag) return _interrupt();
-                            curl.value = pull.update(d.localPosition, w);
-                            final crossed = notch;
-                            if (crossed > lastNotch) {
-                              lastNotch = crossed;
-                              host.tick();
-                            }
-                          },
-                          onHorizontalDragCancel: cancel,
-                          onHorizontalDragEnd: (d) {
-                            if (!_currentDrag) return _interrupt();
-                            if (curl.value >= .60 ||
-                                (curl.value > .26 &&
-                                    (d.primaryVelocity ?? 0) < -950)) {
-                              toggle(true);
-                            } else {
-                              cancel();
-                            }
-                          },
-                          child: const SizedBox.expand(),
-                        ),
-                      ),
-                    ),
+                  if (enabled && locked) grip(w, height),
                 ],
               );
+              if (headerOnly) {
+                stripMode = mode;
+                strip = face;
+              }
+              return face;
             },
           ),
         ),
       ),
     );
+  }
+}
+
+// Keep a line in its existing element as it starts or finishes fading.
+// Inserting an Opacity widget only for the fade remounts every paragraph,
+// emblem and amount together. At full opacity draw directly into the pass.
+class _PassPrint extends SingleChildRenderObjectWidget {
+  const _PassPrint(this.alpha, Widget row) : super(child: row);
+  final int alpha;
+
+  @override
+  _RenderPassPrint createRenderObject(BuildContext context) =>
+      _RenderPassPrint(alpha);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPassPrint renderObject) {
+    renderObject.alpha = alpha;
+  }
+}
+
+class _RenderPassPrint extends RenderProxyBox {
+  _RenderPassPrint(this._alpha);
+  int _alpha;
+  set alpha(int value) {
+    if (_alpha == value) return;
+    final composited = alwaysNeedsCompositing;
+    _alpha = value;
+    if (composited != alwaysNeedsCompositing) markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => _alpha > 0 && _alpha < 255;
+
+  @override
+  void paint(context, Offset offset) {
+    if (_alpha == 255) {
+      super.paint(context, offset);
+    } else if (_alpha > 0) {
+      context.pushOpacity(offset, _alpha, super.paint);
+    }
   }
 }
 
@@ -912,6 +1149,8 @@ class _ExposedInk extends CustomPainter {
 /// the crease normal from the displacement, not the last pointer velocity.
 class _FilmPull {
   Offset down = Offset.zero;
+  bool vertical = false;
+  double direction = 0;
   double start = 0, slope = 0, grip = .5, release = 1;
   bool get leaving => release < 1;
 
@@ -921,16 +1160,30 @@ class _FilmPull {
     release = 1;
   }
 
-  void begin(Offset position, double height, double progress) {
+  void begin(
+    Offset position,
+    double height,
+    double span,
+    double progress,
+    bool alongEdge,
+  ) {
     down = position;
-    grip = unit(.28 + position.dy / height);
+    grip = unit(.5 + (position.dy - span / 2) / height);
     start = progress;
     release = 1;
+    vertical = alongEdge;
+    direction = 0;
   }
 
-  double update(Offset position, double width) {
+  double update(Offset position, double width, double height) {
     final d = position - down;
-    final travel = start * width - d.dx;
+    direction = d.dy.sign;
+    // Retain the displacement of the dominant axis for this drag. Pulling
+    // back towards the starting point physically lays the film down again.
+    final distance = vertical
+        ? math.max(d.dy.abs() * width / (.74 * height), -d.dx)
+        : -d.dx;
+    final travel = start * width + distance;
     slope = (d.dy / math.max(.12 * width, travel)).clamp(-1.22, 1.22);
     // Leave space on the controller for the flight after release.
     return (travel / width).clamp(0.0, .98);
@@ -1037,7 +1290,7 @@ class _FoldedFilm extends CustomPainter {
     final spin = pull.slope < -.19 ? 1.0 : -1.0;
     final fall = flight * flight;
     final edge = w + h;
-    final radius = small ? 23.0 : _walletRadius;
+    final radius = small ? 23.0 : _passRadius(w);
     final pressed = .75 + .07 * math.sin(initial * math.pi);
     final compression = pressed + (.995 - pressed) * free;
     final reflection = Matrix4.identity()
@@ -1150,7 +1403,8 @@ class _FoldedFilm extends CustomPainter {
       old.small != small;
 }
 
-const _walletRadius = 26.0;
+// Fixed nine-patch is used only for the soft shadow, never the card edge.
+const _shadowCorner = 13.5;
 bool _palePlastic(int style) => style == 6 || style == 7;
 LinearGradient _plasticGradient(int style) => LinearGradient(
   begin: Alignment.topLeft,
@@ -1177,10 +1431,17 @@ class _PassShadow extends CustomPainter {
 }
 
 class _WalletShell extends CustomPainter {
-  _WalletShell(this.style, this.shadow, this.peel, this.lift, this.pull)
-    : super(repaint: _filmMotion(peel, lift));
+  _WalletShell(
+    this.style,
+    this.shadow,
+    this.radius,
+    this.peel,
+    this.lift,
+    this.pull,
+  ) : super(repaint: _filmMotion(peel, lift));
   final int style;
   final BoxShadow shadow;
+  final double radius;
   final _FilmPull pull;
   final Animation<double>? peel, lift;
   // This mask has no card contents. Nine-slicing a fixed, modest
@@ -1188,14 +1449,14 @@ class _WalletShell extends CustomPainter {
   static final _shades = <BoxShadow, ui.Image>{};
   static void shadowFor(Canvas canvas, Rect area, BoxShadow shadow) {
     final pad = (shadow.blurSigma * 3).ceilToDouble();
-    final span = (_walletRadius + pad).ceilToDouble() * 2 + 4;
+    final span = (_shadowCorner + pad).ceilToDouble() * 2 + 4;
     final tile = Size.square(span + pad * 2);
     final mask = _shades.putIfAbsent(
       shadow,
       () => _materialTexture(tile, 1, (c) {
         final shape = RRect.fromRectAndRadius(
           (Offset(pad, pad) & Size.square(span)),
-          const Radius.circular(_walletRadius),
+          const Radius.circular(_shadowCorner),
         );
         c.drawRRect(shape, shadow.toPaint());
       }),
@@ -1213,14 +1474,8 @@ class _WalletShell extends CustomPainter {
   static final _plates = <int, ui.Image>{};
 
   static void clear() {
-    for (final image in _plates.values) {
-      image.dispose();
-    }
-    _plates.clear();
-    for (final image in _shades.values) {
-      image.dispose();
-    }
-    _shades.clear();
+    _disposeTextures(_plates);
+    _disposeTextures(_shades);
   }
 
   static ui.Image _sample(int style) => _materialTexture(_size, 1, (canvas) {
@@ -1258,10 +1513,7 @@ class _WalletShell extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final area = RRect.fromRectAndRadius(
-      rect,
-      const Radius.circular(_walletRadius),
-    );
+    final area = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     shadowFor(canvas, rect, shadow);
     // A lifted flap exposes the uncoated plastic, so it needs the actual
     // fold and shadow rather than a lookup in the fully coated material.
@@ -1274,7 +1526,7 @@ class _WalletShell extends CustomPainter {
         peel,
         lift,
         _palePlastic(style),
-        radius: _walletRadius,
+        radius: radius,
         pull: pull,
       ).paint(canvas, size);
       return;
@@ -1293,6 +1545,7 @@ class _WalletShell extends CustomPainter {
 
   @override
   bool shouldRepaint(_WalletShell old) =>
+      old.radius != radius ||
       old.style != style ||
       old.shadow != shadow ||
       old.pull != pull ||
