@@ -54,7 +54,7 @@ internal object PaymentBuffer {
         }.isSuccess) return true
         return runCatching { c.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }.isSuccess
     }
-    fun configure(c: Context, args: Map<*,*>) {
+    @Synchronized fun configure(c: Context, args: Map<*,*>) {
         val p = prefs(c)
         val scope = args["scope"] as String
         require(scope.matches(Regex("[0-9a-f]{32}")))
@@ -64,7 +64,7 @@ internal object PaymentBuffer {
             .putBoolean("ali",args["ali"]==true).putString("grant",args["grant"] as String).apply()
     }
     private fun queue(c: Context) = JSONArray(prefs(c).getString("rows","[]") ?: "[]")
-    fun offer(c: Context,id: String, posted: Long, row: ParsedPayment) {
+    @Synchronized fun offer(c: Context,id: String, posted: Long, row: ParsedPayment) {
         val p=prefs(c)
         val list=queue(c)
         for (i in 0 until list.length()) if (list.getJSONObject(i).getString("id")==id) return
@@ -77,21 +77,29 @@ internal object PaymentBuffer {
             .put("name",row.merchant).put("fen",row.fen).put("strict",row.confident)
             .put("grant",p.getString("grant","")))
         p.edit().putString("rows",list.toString()).apply()
+        // Native notification survives a missing Activity / Flutter UI.
+        BillAlarms.posted(c,mapOf("kind" to "review","fingerprint" to id))
+        BackgroundPayments.request(c)
         changed?.invoke()
     }
-    fun read(c: Context, scope: String): Map<String,Any> {
+    @Synchronized fun read(c: Context, scope: String): Map<String,Any> {
         val p=prefs(c)
         val same=scope.isNotEmpty() && scope==p.getString("scope","")
         return mapOf("granted" to granted(c), "configured" to same,
             "full" to (same && p.getBoolean("full",false)),
             "rows" to (if(same) p.getString("rows","[]").orEmpty() else "[]"))
     }
-    fun consume(c: Context,args: Map<*,*>) {
+    @Synchronized fun consume(c: Context,args: Map<*,*>) {
         val p=prefs(c)
         if(args["scope"]!=p.getString("scope",""))return
         val ids=(args["ids"] as List<*>).toSet()
         val list=queue(c)
         for(i in list.length()-1 downTo 0)if(list.getJSONObject(i).getString("id") in ids)list.remove(i)
         p.edit().putString("rows",list.toString()).putBoolean("full",false).apply()
+        if(list.length()==0) {
+            val manager=c.getSystemService(NotificationManager::class.java)
+            manager.cancel("review",4053);manager.cancel("duplicate",4053)
+            NoticeCenter.prefs(c).edit().remove("_review").remove("_duplicate").apply()
+        }
     }
 }

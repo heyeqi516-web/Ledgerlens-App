@@ -446,7 +446,7 @@ extension _PaymentActions on _OverviewState {
                           on: active && book.options['payment.auto'] == true,
                         ),
                       ]),
-                    note('默认先核对。开启自动入账后，后台收到的通知会在回到个人账本时处理。修改来源或账户后需重新开启自动入账。'),
+                    note('默认先核对。开启自动入账后，后台识别明确的支付并保存；关闭时仅通知，确认后保存。修改来源或账户后需重新开启自动入账。'),
                     if (hidden)
                       note('金额已隐藏')
                     else if (p.rows.isNotEmpty) ...[

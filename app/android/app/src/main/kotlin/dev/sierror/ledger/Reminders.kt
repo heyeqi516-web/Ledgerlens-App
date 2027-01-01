@@ -323,9 +323,9 @@ internal object BillAlarms {
             val locked = AppGate.enabled(context)
             val live = NoticeCenter.on(context,"island") && (test ||
                 (key != null && NoticeCenter.on(context,if (p.getStringSet("_credit",null).orEmpty().contains(key)) "creditIsland" else "billIsland")) ||
-                (posted && (route.startsWith("view:") || route=="ledger") && NoticeCenter.on(context,"autoIsland")))
+                (posted && (route.startsWith("view:") || route=="ledger" || route=="review") && NoticeCenter.on(context,"autoIsland")))
             val timeout = when {
-                test -> 120000L
+                test || route=="review" -> 120000L
                 posted && route.startsWith("view:") || posted && route=="ledger" -> p.getInt("duration",8)*1000L
                 until>0 -> maxOf(1000L,until-System.currentTimeMillis())
                 else -> 86400000L
@@ -346,6 +346,7 @@ internal object BillAlarms {
                 builder.extras.putBoolean("android.requestPromotedOngoing", true)
                 runCatching { builder.javaClass.getMethod("setShortCriticalText",CharSequence::class.java).invoke(builder,when {
                     test -> "测试"
+                    route=="review" -> "待确认"
                     posted -> if (locked) "已记账" else short ?: "已记账"
                     until>0 -> "即将到期"
                     else -> "待确认"
@@ -509,7 +510,7 @@ class BillAlarmReceiver : BroadcastReceiver() {
                         BillAlarms.schedule(app)
                         NoticeCenter.early(app,true)
                     }
-                    else -> BillAlarms.schedule(app)
+                    else -> { BillAlarms.schedule(app); BackgroundPayments.request(app) }
                 }
             } catch (_: Exception) {
                 // Keep the saved projection. Opening the app retries delivery

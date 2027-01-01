@@ -63,6 +63,7 @@ class MainActivity : FlutterActivity() {
         if (pendingRoute != null && ::channel.isInitialized) channel.invokeMethod("routeAvailable", null)
     } }
     override fun onCreate(state: android.os.Bundle?) {
+        BackgroundPayments.attached()
         super.onCreate(state)
         gate.attach()
     }
@@ -217,6 +218,7 @@ class MainActivity : FlutterActivity() {
                 "holdDictation" -> dictation.start(reply, held = true)
                 "finishDictation" -> { dictation.stop(); reply.success(null) }
                 "cancelDictation" -> { dictation.cancel(); reply.success(null) }
+                "backgroundBarrier" -> BackgroundPayments.barrier(reply)
                 "paymentSettings" -> reply.success(PaymentBuffer.settings(this))
                 "paymentRead" -> reply.success(PaymentBuffer.read(this,call.arguments as String))
                 "paymentConfig" -> {
@@ -498,6 +500,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        BackgroundPayments.detached()
         gate.invalidate()
         updater.cancel()
         PaymentBuffer.changed = null

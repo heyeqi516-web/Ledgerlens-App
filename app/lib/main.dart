@@ -135,6 +135,7 @@ part 'recovery.dart';
 part 'home_widgets.dart';
 part 'reminders.dart';
 part 'notice_center.dart';
+part 'background_payments.dart';
 part 'pages.dart';
 part 'calendar_zoom.dart';
 part 'charts.dart';
@@ -195,6 +196,7 @@ Future<void> main() async {
     ], await rootBundle.loadString('assets/Lucide-LICENSE.txt'));
   });
   try {
+    await device.invokeMethod<void>('backgroundBarrier');
     final path = await device.invokeMethod<String>('directory');
     final lib = _deviceLibrary(path!);
     await lib.open();
