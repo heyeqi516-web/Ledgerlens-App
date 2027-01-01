@@ -245,7 +245,7 @@ internal object BillAlarms {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val live = key != null || test
             if (live && Build.VERSION.SDK_INT >= 36) {
-                builder.setRequestPromotedOngoing(true)
+                builder.extras.putBoolean("android.requestPromotedOngoing", true)
                 builder.setShortCriticalText(if (test) "测试" else "待确认")
             }
             val notification = builder
@@ -380,3 +380,4 @@ class BillAlarmReceiver : BroadcastReceiver() {
         }
     }
 }
+
