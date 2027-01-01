@@ -134,6 +134,7 @@ part 'classic_face.dart';
 part 'recovery.dart';
 part 'home_widgets.dart';
 part 'reminders.dart';
+part 'notice_center.dart';
 part 'pages.dart';
 part 'calendar_zoom.dart';
 part 'charts.dart';

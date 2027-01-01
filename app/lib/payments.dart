@@ -63,6 +63,8 @@ extension _PaymentActions on _OverviewState {
           .toList();
       final consumed = <String>[];
       int added = 0;
+      final notices = <(Entry,String)>[];
+      final known = state.rows.map((r)=>r.id).toSet();
       final pending = <PaymentReceipt>[];
       for (final row in incoming) {
         if (!row.processed(book) &&
@@ -73,7 +75,7 @@ extension _PaymentActions on _OverviewState {
             !state.choices.containsKey(row.id) &&
             row.canPost(book)) {
           try {
-            row.post(book);
+            notices.add((row.post(book),row.label));
             added++;
           } on FormatException {
             state.message = '有记录需确认';
@@ -94,12 +96,22 @@ extension _PaymentActions on _OverviewState {
         change(() {}, local: true);
       }
       if (consumed.isNotEmpty) {
-        if (!await _saveReceipts(original, scope, consumed)) return;
+        if (!await _saveReceipts(original, scope, consumed)) {
+          if (mounted && identical(book,original) && diskIssue) await _postMessage('failure');
+          return;
+        }
       }
       if (!mounted || !identical(book, original)) return;
       if (added > 0) {
         state.message = '已记入 $added 笔';
-        unawaited(device.invokeMethod<void>('postedNotice', added).catchError((Object _) {}));
+        for (final (e,source) in notices) {
+          if (!mounted || !identical(book,original)) return;
+          await _postMessage('success',entry:e,platform:source);
+        }
+      }
+      for(final row in pending.where((r)=>!known.contains(r.id))) {
+        if (!mounted || !identical(book,original)) return;
+        await _postMessage(row.possibleDuplicate(book)?'duplicate':'review',fingerprint:row.id.hashCode.toString());
       }
       if (!state.open &&
           !hidden &&

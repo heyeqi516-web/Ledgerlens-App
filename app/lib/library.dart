@@ -68,15 +68,9 @@ extension _Archive on _OverviewState {
       if (prefs['ratesAuto'] == true && book.needsBillRate(start, n)) {
         unawaited(refreshQuotes(Online.fiat, manual: false, forBill: true));
       }
-      final posted = book.postDue(start: start, clock: n);
-      if (posted > 0) {
-        unawaited(persist().then((ok) async {
-          if (ok && mounted && !book.demo) {
-            await device.invokeMethod<void>('postedNotice', posted).catchError((Object _) {});
-          }
-        }));
-        if (mounted) change(() {});
-      }
+      final before = book.revision;
+      _autoBills(start,n);
+      if (mounted && before!=book.revision) change(() {});
     }
     _midnight = Timer(Duration(seconds: 61 - n.second), checkClock);
   }

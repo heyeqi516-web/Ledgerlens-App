@@ -352,7 +352,7 @@ extension _AppearancePanel on _OverviewState {
                 key: const Key('receipt-settings'),
               ),
               _Option(
-                '账单提醒',
+                '消息通知',
                 open(reminderPage),
                 value: reminderLabel,
                 icon: Icons.notifications_none_rounded,

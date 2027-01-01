@@ -134,7 +134,7 @@ class MainActivity : FlutterActivity() {
         "dev.sierror.ledger.ADD" -> "add"
         "dev.sierror.ledger.REPORT" -> "report"
         "dev.sierror.ledger.PLANS" -> data?.getStringExtra("billKey")?.let { "bill:$it" } ?: "plans"
-        "com.ledgerlens.app.LEDGER" -> "ledger"
+        "com.ledgerlens.app.LEDGER" -> data.getStringExtra("noticeRoute") ?: "ledger"
         "dev.sierror.ledger.BUDGET" -> "budget"
         else -> null
     }
@@ -179,7 +179,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "autoUpdate" -> { PrivateUpdates.check(this, false); reply.success(null) }
                 "updateSettings" -> { PrivateUpdates.settings(this); reply.success(null) }
-                "postedNotice" -> { BillAlarms.posted(this, call.arguments as Int); reply.success(null) }
+                "postedNotice" -> { BillAlarms.posted(this, call.arguments as Map<*, *>); reply.success(null) }
                 "updateDownload" -> updater.start(call.arguments, reply, install = false)
                 "updateInstall" -> updater.start(call.arguments, reply, install = true)
                 "updateCancel" -> { updater.cancel(); reply.success(null) }

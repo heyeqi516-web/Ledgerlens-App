@@ -35,6 +35,20 @@ internal class Reminders(private val screen: Activity) {
 
     fun handle(call: MethodCall, reply: MethodChannel.Result) {
         when (call.argument<String>("operation")) {
+            "options" -> {
+                val edit = NoticeCenter.prefs(app).edit()
+                val key = call.argument<String>("key")
+                if (key != null && !key.startsWith("_")) {
+                    when (val v = call.argument<Any>("value")) {
+                        is Int -> edit.putInt(key,v)
+                        is Boolean -> edit.putBoolean(key,v)
+                    }
+                    edit.apply()
+                }
+                onWorker(reply) { NoticeCenter.status(app) }
+            }
+            "exact","battery","promotion","vibration" -> reply.success(mapOf("opened" to
+                (NoticeCenter.settings(screen,call.argument<String>("operation")!!) || openSettings(true))))
             "sync" -> {
                 val minute = call.argument<Int>("minute") ?: 540
                 val active = call.argument<Boolean>("enabled") == true
@@ -42,6 +56,15 @@ internal class Reminders(private val screen: Activity) {
                 val days = call.argument<String>("days").orEmpty()
                 val targets = call.argument<List<String>>("targets").orEmpty().toSet()
                 onWorker(reply) {
+                    val p = NoticeCenter.prefs(app)
+                    val early = call.argument<List<String>>("early").orEmpty().toSet()
+                    val keys = early.map { it.substringAfter('|') }.toSet()
+                    for (old in p.getStringSet("_early",null).orEmpty()-early) {
+                        val key = old.substringAfter('|')
+                        if (key !in keys) app.getSystemService(NotificationManager::class.java).cancel(key,4051)
+                    }
+                    p.edit().putStringSet("_early",early)
+                        .putStringSet("_credit",call.argument<List<String>>("creditKeys").orEmpty().toSet()).apply()
                     BillAlarms.syncTargets(app, targets)
                     BillAlarms.schedule(app, BillDays(active, minute, anchor, days))
                 }
@@ -212,12 +235,43 @@ internal object BillAlarms {
         prefs.edit().putStringSet("targets", targets).apply()
     }
 
-    fun posted(context: Context, count: Int) {
-        if (count > 0) notify(context, false, "已自动记入 ${count} 笔，点击查看流水", posted = true)
+    fun posted(context: Context, m: Map<*,*>) {
+        val kind = m["kind"] as? String ?: "success"
+        val p = NoticeCenter.prefs(context)
+        if (!NoticeCenter.on(context,kind,kind!="duplicate")) return
+        val id = m["id"] as? String ?: ""
+        val count = m["count"] as? Int ?: 1
+        if (kind != "success") {
+            val fingerprint = m["fingerprint"] as? String ?: ""
+            if (fingerprint.isNotEmpty() && fingerprint == p.getString("_"+kind,null)) return
+            val body = when(kind) {
+                "failure" -> "保存失败，点击查看"
+                "duplicate" -> "有疑似重复的支付记录，请核对"
+                else -> "有支付记录需要确认"
+            }
+            if (notify(context,false,body,posted=true,route="review",tag=kind))
+                p.edit().putString("_"+kind,fingerprint).apply()
+            return
+        }
+        val merge = NoticeCenter.on(context,"merge")
+        val now = android.os.SystemClock.elapsedRealtime()
+        val prior = if (merge && now-p.getLong("_last",-60000) in 0L..5000L) p.getInt("_count",0) else 0
+        val total = count+prior
+        val parts = listOf("amount","merchant","platform","category").mapNotNull {
+            if (NoticeCenter.on(context,it,it=="platform")) (m[it] as? String)?.take(48)?.takeIf { v -> v.isNotBlank() } else null
+        }
+        val text = if (total==1 && parts.isNotEmpty()) parts.joinToString(" · ") else "已记入 $total 笔，点击查看流水"
+        if (notify(context,false,text,posted=true,route=if(total==1 && id.isNotEmpty()) "view:$id" else "ledger",
+            tag=if(merge) "success" else id, short=if (total==1 && NoticeCenter.on(context,"amount",false)) m["amount"] as? String else null))
+            p.edit().putLong("_last",if(merge) now else -60000L).putInt("_count",total).apply()
     }
 
-    private fun notify(context: Context, test: Boolean, body: String,
-                       key: String? = null, posted: Boolean = false): Boolean {
+    fun notify(context: Context, test: Boolean, body: String,
+                       key: String? = null, posted: Boolean = false, route: String = "ledger",
+                       tag: String? = null, until: Long = 0, short: String? = null): Boolean {
+        val p = NoticeCenter.prefs(context)
+        if (!test && NoticeCenter.quiet(context)) return true
+        if (key != null && !NoticeCenter.on(context,"pending")) return true
         if (!allowed(context)) return false
         return try {
             val manager = getManager(context)
@@ -235,6 +289,10 @@ internal object BillAlarms {
             val intent = Intent(context, MainActivity::class.java)
                 .setAction(if (posted) "com.ledgerlens.app.LEDGER" else PLAN_ACTION)
                 .apply {
+                    if (posted) {
+                        data = Uri.Builder().scheme("ledgerlens").authority("notice").appendPath(route).build()
+                        putExtra("noticeRoute",route)
+                    }
                     if (key != null) {
                         data = Uri.Builder().scheme("ledgerlens").authority("bill").appendPath(key).build()
                         putExtra("billKey", key)
@@ -244,36 +302,84 @@ internal object BillAlarms {
             val open = PendingIntent.getActivity(context, ALARM_ID, intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val visibleBody = if (!test && AppGate.enabled(context)) "解锁 Ledgerlens 查看账单" else body
-            val live = key != null || test
+            val locked = AppGate.enabled(context)
+            val live = NoticeCenter.on(context,"island") && (test ||
+                (key != null && NoticeCenter.on(context,if (p.getStringSet("_credit",null).orEmpty().contains(key)) "creditIsland" else "billIsland")) ||
+                (posted && route!="review" && NoticeCenter.on(context,"autoIsland")))
+            val timeout = when {
+                test -> 120000L
+                posted && route!="review" -> p.getInt("duration",8)*1000L
+                until>0 -> maxOf(1000L,until-System.currentTimeMillis())
+                else -> 86400000L
+            }
+            if (live && (test || until>0 || posted) && NoticeCenter.on(context,"timer")) {
+                builder.setWhen(System.currentTimeMillis()+timeout).setUsesChronometer(true).setChronometerCountDown(true)
+            }
+            if (route.startsWith("view:") && !locked) {
+                for ((action,label) in listOf("edit" to "修改金额 / 分类","undo" to "撤销")) {
+                    val target = action+":"+route.substringAfter(':')
+                    val link = Intent(intent).putExtra("noticeRoute",target)
+                        .setData(Uri.Builder().scheme("ledgerlens").authority("notice").appendPath(target).build())
+                    builder.addAction(R.drawable.ic_bill_reminder,label,PendingIntent.getActivity(context,4053,link,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                }
+            }
             if (live && Build.VERSION.SDK_INT >= 36) {
                 builder.extras.putBoolean("android.requestPromotedOngoing", true)
-                builder.setShortCriticalText(if (test) "测试" else "待确认")
+                runCatching { builder.setShortCriticalText(when {
+                    test -> "测试"
+                    posted -> if (locked) "已记账" else short ?: "已记账"
+                    until>0 -> "即将到期"
+                    else -> "待确认"
+                }) }
             }
             val notification = builder
                 .setSmallIcon(R.drawable.ic_bill_reminder)
                 .setColor(0xffbf5838.toInt())
-                .setContentTitle(if (posted) "自动记账完成" else if (test) "Ledgerlens 通知测试" else "周期账单提醒")
+                .setContentTitle(if (route=="review") "支付记录待处理" else if (posted) "自动记账完成" else if (test) "Ledgerlens 通知测试" else "周期账单提醒")
                 .setContentText(visibleBody)
                 .setStyle(Notification.BigTextStyle().bigText(visibleBody))
                 .setOngoing(live)
-                .setTimeoutAfterCompat(if (test) 30000L else 86400000L)
+                .setTimeoutAfterCompat(timeout)
                 .setCategory(Notification.CATEGORY_REMINDER)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setVisibility(if (locked || NoticeCenter.on(context,"private")) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
                 .setLocalOnly(true)
                 .setContentIntent(open)
                 .setAutoCancel(key == null)
                 .build()
-            manager.notify(key, if (posted) 4053 else if (test) TEST_ID else ALARM_ID, notification)
+            val nid = if (posted) 4053 else if (test) TEST_ID else ALARM_ID
+            try { manager.notify(tag ?: key,nid,notification) } catch (e: Exception) {
+                if (!live) throw e
+                builder.extras.remove("android.requestPromotedOngoing")
+                manager.notify(tag ?: key,nid,builder.setOngoing(false).setUsesChronometer(false).build())
+            }
             true
         } catch (_: Exception) {
             false
         }
     }
 
+    fun deliverTest(context: Context) {
+        val p = preferences(context)
+        val at = p.getLong("testAt",0L)
+        if (System.currentTimeMillis()-at !in -100L..120000L) return
+        p.edit().remove("testAt").apply()
+        notify(context,true,"实时通知测试 · 不会产生账单")
+    }
+
     fun test(context: Context): Map<String, Any?> {
-        val state = read(context)
-        val next = preferences(context).getInt("next", NONE)
-        val sent = notify(context, true, state.clock(TimeZone.getDefault()).describe(next))
+
+        val sent = allowed(context) && runCatching {
+            val op = NoticeCenter.intent(context,NoticeCenter.TEST)
+            val at = System.currentTimeMillis()+3000L
+            val am = context.getSystemService(AlarmManager::class.java)
+            if (NoticeCenter.exact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,op)
+            else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,op)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ queue.execute { deliverTest(context) } },3000)
+            }
+            preferences(context).edit().putLong("testAt",at).apply()
+        }.isSuccess
         return mapOf("sent" to sent, "granted" to allowed(context))
     }
 
@@ -304,7 +410,7 @@ internal object BillAlarms {
             val keys = prefs.getStringSet("targets", emptySet()).orEmpty()
                 .filter { it.startsWith(prefix) }.map { it.substringAfter('|') }.sorted()
             if (!granted) false
-            else if (keys.isEmpty()) notify(context, false, "有账单即将到期，轻点查看周期与计划。")
+            else if (keys.isEmpty() || !NoticeCenter.on(context,"pending")) notify(context, false, "有账单即将到期，轻点查看周期与计划。")
             else keys.mapIndexed { i, key ->
                 notify(context, false, "第 ${i + 1} 笔 · 共 ${keys.size} 笔，轻点查看详情", key)
             }.all { it }
@@ -333,14 +439,13 @@ internal object BillAlarms {
             if (!saved) error = true
         }
 
+        var precise = false
         var scheduled = false
         if (!error && next != NONE && granted) {
             val at = calendar.trigger(next)
             if (at > now) {
                 try {
-                    // Spending reminders tolerate Android's batching. This never
-                    // requests exact-alarm access or exemption from Doze.
-                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context))
+                    precise = NoticeCenter.arm(context,at,alarm(context))
                     scheduled = true
                 } catch (_: Exception) {
                     error = true
@@ -350,7 +455,10 @@ internal object BillAlarms {
         if (!scheduled && (prior.next != NONE || previous.enabled)) {
             try { manager.cancel(alarm(context)) } catch (_: Exception) { error = true }
         }
+        val extra = runCatching { NoticeCenter.early(context) }.getOrElse { error = true; false }
         return mapOf(
+            "queued" to listOf(scheduled,extra).count { it },
+            "precise" to precise,
             "granted" to granted,
             "restricted" to restricted,
             "next" to if (scheduled) next else null,
@@ -363,7 +471,7 @@ internal object BillAlarms {
 class BillAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            BillAlarms.ACTION, Intent.ACTION_BOOT_COMPLETED,
+            NoticeCenter.TEST, NoticeCenter.EARLY, "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED", BillAlarms.ACTION, Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED -> Unit
             else -> return
@@ -372,7 +480,11 @@ class BillAlarmReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         BillAlarms.queue.execute {
             try {
-                BillAlarms.schedule(app)
+                when(intent.action) {
+                    NoticeCenter.TEST -> BillAlarms.deliverTest(app)
+                    NoticeCenter.EARLY -> NoticeCenter.early(app,true)
+                    else -> BillAlarms.schedule(app)
+                }
             } catch (_: Exception) {
                 // Keep the saved projection. Opening the app retries delivery
                 // registration without exposing account data to logs.

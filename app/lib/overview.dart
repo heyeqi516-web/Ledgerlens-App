@@ -87,7 +87,8 @@ class _OverviewState extends State<Overview>
       }
       return;
     }
-    if (next == null || (!next.startsWith('bill:') && !const {
+    if (next == null || (!next.startsWith('bill:') && !RegExp(r'^(view|edit|undo):').hasMatch(next) && !const {
+      'review',
       'ledger',
       'home',
       'add',
@@ -140,6 +141,10 @@ class _OverviewState extends State<Overview>
       });
     } else if (next == 'add') {
       await edit(date: 0);
+    } else if (next == 'review') {
+      await paymentPage();
+    } else if (RegExp(r'^(view|edit|undo):').hasMatch(next)) {
+      await _openPosted(next);
     } else if (next == 'ledger') {
       navigate(1);
     } else if (next.startsWith('bill:')) {

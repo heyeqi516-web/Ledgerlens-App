@@ -1050,7 +1050,7 @@ extension _BillRoutes on _OverviewState {
     mutate(() {
       book.options['postDue'] = true;
       book.options['autoFrom'] = stamp(dateAt(result.$1));
-      if (!book.demo) book.postDue(start: result.$1);
+      if (!book.demo) _autoBills(result.$1);
     });
   }
 

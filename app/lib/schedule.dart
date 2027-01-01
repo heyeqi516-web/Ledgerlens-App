@@ -259,7 +259,7 @@ extension Schedule on LedgerBook {
     return false;
   }
 
-  int postDue({required int start, DateTime? clock}) {
+  int postDue({required int start, DateTime? clock, void Function(Entry)? onPost}) {
     final now = clock ?? DateTime.now();
     final cutoff = dayOffset(now);
     final time = '${two(now.hour)}:${two(now.minute)}';
@@ -270,7 +270,8 @@ extension Schedule on LedgerBook {
           item.day == cutoff && item.time.compareTo(time) > 0) {
         continue;
       }
-      if (confirm(item, actualDay: item.day, time: item.time) != null) n++;
+      final actual = confirm(item, actualDay:item.day,time:item.time);
+      if(actual!=null) { n++; onPost?.call(actual); }
     }
     return n;
   }

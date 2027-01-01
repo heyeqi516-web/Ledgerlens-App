@@ -56,7 +56,7 @@ extension _ClassicSettings on _OverviewState {
             key: const Key('receipt-settings'),
           ),
           _ServiceRow(
-            '账单提醒',
+            '消息通知',
             open(reminderPage),
             icon: LucideIcons.bell,
             value: reminderLabel,

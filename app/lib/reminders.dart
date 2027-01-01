@@ -202,6 +202,17 @@ extension _Reminders on _OverviewState {
       'minute': reminderMinute,
       'anchor': dates.anchor,
       'days': dates.encoded,
+      'early': [
+        if (active)
+          for (final p in book.plans.values.where((e) => e.remind && !e.paused))
+            for (final e in book.occurrences(p, dayOffset(clock), dayOffset(clock)+45))
+              '${DateTime.tryParse("${dateAt(e.day).toIso8601String().split("T").first}T${e.time}")?.millisecondsSinceEpoch??0}|${e.occurrenceKey}',
+      ],
+      'creditKeys': [
+        if(active)
+          for(final p in book.plans.values.where((e)=> e.remind && !e.paused && e.intent==Flow.transfer && book.card(e.to)?.type.debtLike==true))
+            for(final e in book.occurrences(p, dayOffset(clock),dayOffset(clock)+52)) e.occurrenceKey,
+      ],
       'targets': [
         if (active)
           for (final p in book.plans.values.where((e) => e.remind && !e.paused))
@@ -218,8 +229,8 @@ extension _Reminders on _OverviewState {
   }
 
   Future<void> reminderPage() => preferenceScreen(
-    '账单提醒',
-    (ctx, refresh) => [_ReminderControls(this)],
+    '消息通知',
+    (ctx, refresh) => [_ReminderControls(this),_NoticeTools(this,'消息通知')],
     help: const [
       ('默认提前时间', '只用于新账单。已有账单可在编辑时单独调整。'),
       ('收不到提醒', '先发一条测试通知。若未收到，请检查系统通知、后台运行和省电限制。'),
@@ -419,7 +430,7 @@ class _ReminderControlsState extends State<_ReminderControls>
     if (!await request() || !mounted) return;
     final result = await owner._reminderCall('test');
     if (!mounted) return;
-    message = result?['sent'] == true ? '测试通知已发出' : '发送失败，请检查系统通知设置';
+    message = result?['sent'] == true ? '测试通知已安排，约 3 秒后显示' : '发送失败，请检查系统通知设置';
     await refresh(keepMessage: true);
   }
 
@@ -700,7 +711,7 @@ class _ReminderControlsState extends State<_ReminderControls>
             key: const Key('reminder-test'),
             title: '发一条试试',
             icon: Icons.send_outlined,
-            subtitle: '立即发送测试通知，不记账',
+            subtitle: '约 3 秒后发送，不记账',
             tap: () => operate(sendTest),
           ),
         ]),
