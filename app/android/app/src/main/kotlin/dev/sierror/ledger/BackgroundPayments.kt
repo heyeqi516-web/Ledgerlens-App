@@ -13,13 +13,19 @@ internal object BackgroundPayments {
     private val handler=Handler(Looper.getMainLooper())
     private var engine: FlutterEngine?=null
     private val waiters=mutableListOf<MethodChannel.Result>()
+    private var wake:android.os.PowerManager.WakeLock?=null
     private var again=false
     var activities=0
         private set
     fun attached() { activities++ }
     fun detached() { activities=maxOf(0,activities-1) }
     fun barrier(reply: MethodChannel.Result) {
-        if(engine==null) reply.success(null) else waiters.add(reply)
+        if(engine==null) reply.success(null) else {
+            waiters.add(reply)
+            handler.postDelayed({
+                if(waiters.remove(reply)) reply.error("background-busy","后台正在保存账单，请稍后重新打开",null)
+            },60000)
+        }
     }
     fun request(c: Context) {
         val app=c.applicationContext
@@ -34,6 +40,8 @@ internal object BackgroundPayments {
                 return@post
             }
             try {
+                wake=app.getSystemService(android.os.PowerManager::class.java)
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"Ledgerlens:payment").apply { acquire(60000) }
                 val worker=FlutterEngine(app)
                 engine=worker
                 MethodChannel(worker.dartExecutor.binaryMessenger,"dev.sierror.ledger/background")
@@ -48,6 +56,7 @@ internal object BackgroundPayments {
                                     reply.success(null)
                                     handler.post {
                                         worker.destroy()
+                                        wake?.let { if(it.isHeld) it.release() };wake=null
                                         engine=null
                                         val queued=waiters.toList();waiters.clear()
                                         queued.forEach { it.success(null) }
@@ -66,6 +75,7 @@ internal object BackgroundPayments {
                     io.flutter.FlutterInjector.instance().flutterLoader().findAppBundlePath(),"paymentWorker"))
             } catch(_:Exception) {
                 engine?.destroy();engine=null
+                wake?.let { if(it.isHeld) it.release() };wake=null
                 val queued=waiters.toList();waiters.clear();queued.forEach { it.success(null) }
                 BillAlarms.posted(app,mapOf("kind" to "review","fingerprint" to "worker-error"))
             }
