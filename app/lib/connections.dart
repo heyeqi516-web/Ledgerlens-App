@@ -377,8 +377,9 @@ extension _Connect on _OverviewState {
           b.options['postDue'] == true &&
           dayOffset(DateTime.now()) == 0 &&
           b.plans.values.any((p) => p.auto && p.settleCny)) {
-        if (identical(b, book))
+        if (identical(b, book)) {
           _autoBills(parseDate(b.options['autoFrom'] ?? '') ?? 0);
+        }
       }
       return '已更新 $n 项${b.rates.entries.any((e) => e.value.manual && coinIds.containsKey(e.key) == (s == Online.coins)) ? '，保留手动报价' : ''}';
     } on ServiceCancelled {
