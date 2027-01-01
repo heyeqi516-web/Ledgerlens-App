@@ -134,7 +134,8 @@ class MainActivity : FlutterActivity() {
         "dev.sierror.ledger.ADD" -> "add"
         "dev.sierror.ledger.REPORT" -> "report"
         "dev.sierror.ledger.PLANS" -> data?.getStringExtra("billKey")?.let { "bill:$it" } ?: "plans"
-        "com.ledgerlens.app.LEDGER" -> data.getStringExtra("noticeRoute") ?: "ledger"
+        "com.ledgerlens.app.LEDGER" -> if (data.getStringExtra("noticeToken") == NoticeCenter.token(this))
+            data.getStringExtra("noticeRoute") ?: "ledger" else "ledger"
         "dev.sierror.ledger.BUDGET" -> "budget"
         else -> null
     }

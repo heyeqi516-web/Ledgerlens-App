@@ -12,6 +12,12 @@ internal object NoticeCenter {
     const val TEST = "com.ledgerlens.TEST"
     const val EARLY = "com.ledgerlens.EARLY"
     fun prefs(c: Context) = c.getSharedPreferences("notice39", Context.MODE_PRIVATE)
+    @Synchronized fun token(c: Context): String {
+        val state = prefs(c)
+        return state.getString("_token", null) ?: java.util.UUID.randomUUID().toString().also {
+            state.edit().putString("_token", it).apply()
+        }
+    }
     fun on(c: Context, key: String, default: Boolean = true) = prefs(c).getBoolean(key, default)
     fun quiet(c: Context): Boolean {
         if (!on(c,"quiet",false)) return false
@@ -69,16 +75,35 @@ internal object NoticeCenter {
         var next = Long.MAX_VALUE
         val targets = p.getStringSet("_early",null).orEmpty()
         val delivered = p.getStringSet("_done",null).orEmpty().intersect(targets).toMutableSet()
-        if (lead > 0 && on(c,"pending")) for (item in targets) {
-            if (item in delivered) continue
+        val muted = p.getStringSet("_muted",null).orEmpty().intersect(targets).toMutableSet()
+        if (lead > 0 && on(c,"pending") && BillAlarms.allowed(c)) for (item in targets) {
             val time = item.substringBefore('|').toLongOrNull() ?: continue
             val key = item.substringAfter('|')
+            if (item in muted) {
+                if (time <= now) muted.remove(item)
+                continue
+            }
+            if (item in delivered) {
+                if (time > now) next = minOf(next,time)
+                else if (now-time < 60000L) {
+                    if (fire) {
+                        if (NoticeCenter.quiet(c)) delivered.remove(item)
+                        else if (BillAlarms.notify(c,false,"账单已到期，轻点查看",key)) delivered.remove(item)
+                        else next = minOf(next,now+1500)
+                    } else next = minOf(next,now+1500)
+                } else delivered.remove(item)
+                continue
+            }
             if (time <= now) continue
-            if (time-lead <= now && fire) {
-                if (BillAlarms.notify(c,false,"账单即将到期，轻点查看",key,until=time)) delivered.add(item)
-            } else if (time-lead > now || p.getLong("_next",0) in 1L..now) next = minOf(next,maxOf(time-lead,now+1500))
+            val checkAt = time-lead
+            if (checkAt > now) next = minOf(next,checkAt)
+            else if (NoticeCenter.quiet(c)) muted.add(item)
+            else if (fire && BillAlarms.notify(c,false,"账单即将到期，轻点查看",key,until=time)) {
+                delivered.add(item)
+                next = minOf(next,time)
+            } else next = minOf(next,now+1500)
         }
-        p.edit().putStringSet("_done",delivered).putLong("_next",if(next==Long.MAX_VALUE) 0L else next).apply()
+        p.edit().putStringSet("_done",delivered).putStringSet("_muted",muted).remove("_next").apply()
         if (next==Long.MAX_VALUE) { am.cancel(op); return false }
         arm(c,next,op)
         return true

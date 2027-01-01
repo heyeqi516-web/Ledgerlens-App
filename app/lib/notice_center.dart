@@ -41,8 +41,9 @@ extension _NotificationCenter on _OverviewState {
         if (!mounted || !identical(ledger, book)) return;
         if (!ok) return _postMessage('failure');
         for (final e in posted) {
-          if (book.all.contains(e))
+          if (book.all.contains(e)) {
             await _postMessage('success', entry: e, platform: '周期账单');
+          }
         }
       }),
     );
@@ -181,8 +182,47 @@ class _NoticeToolsState extends State<_NoticeTools>
     return row(title, Icons.schedule_rounded, () async {
       final n = await host.choice<int>(title, [
         for (final v in values) (v, label(v)),
+        if (key == 'ahead') (-1, '自定义分钟数'),
       ], current: current);
-      if (mounted && n != null) await load(key, n);
+      if (!mounted || n == null) return;
+      if (n == -1) {
+        int? minutes;
+        final picked = await showDialog<int>(
+          context: context,
+          builder:
+              (ctx) => StatefulBuilder(
+                builder:
+                    (ctx, update) => AlertDialog(
+                      title: const Text('提前多少分钟'),
+                      content: TextField(
+                        autofocus: true,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          hintText: '1 至 180 分钟',
+                        ),
+                        onChanged:
+                            (v) => update(() => minutes = int.tryParse(v)),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('取消'),
+                        ),
+                        TextButton(
+                          onPressed:
+                              (minutes ?? 0) > 0 && (minutes ?? 0) <= 180
+                                  ? () => Navigator.pop(ctx, minutes)
+                                  : null,
+                          child: const Text('确定'),
+                        ),
+                      ],
+                    ),
+              ),
+        );
+        if (mounted && picked != null) await load(key, picked);
+      } else {
+        await load(key, n);
+      }
     }, value: label(current));
   }
 
@@ -270,7 +310,7 @@ class _NoticeToolsState extends State<_NoticeTools>
             number('记账展示时长', 'duration', 8, [5, 8, 10, 15, 30, 60], ' 秒'),
             toggle('锁屏隐藏敏感信息', 'private', sub: '启用应用锁时始终隐藏交易内容。'),
           ]),
-          _Button('测试超级岛效果', test, primary: true, fill: true),
+          _Button('测试超级岛效果', busy ? null : test, primary: true, fill: true),
         ] else if (widget.page == '免打扰时间') ...[
           _Section([
             toggle(
@@ -344,21 +384,24 @@ class _NoticeToolsState extends State<_NoticeTools>
                       ? '存在错过的提醒'
                       : count == 0
                       ? '暂无待触发的闹钟'
-                      : '排程正常，多个账单可共用同一闹钟。',
+                      : schedule['precise'] == true
+                      ? '已使用精确闹钟。'
+                      : '多个账单可共用同一闹钟，普通排程可能延迟。',
             ),
           ]),
           _Button(
             '重新排程全部提醒',
             () async {
               await load();
-              if (mounted && info.isEmpty)
+              if (mounted && info.isEmpty) {
                 setState(
                   () =>
                       info =
                           schedule['error'] == true
-                              ? '排程有失败，请检查权限'
+                              ? "排程成功 ${schedule['queued'] ?? 0} 条，失败 ${schedule['failed']} 条，请检查权限"
                               : "已重建 ${schedule['queued'] ?? 0} 个系统闹钟",
                 );
+              }
             },
             fill: true,
             primary: true,

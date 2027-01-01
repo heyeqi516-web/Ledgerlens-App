@@ -195,7 +195,7 @@ internal object BillAlarms {
     private fun getManager(context: Context) =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    private fun allowed(context: Context): Boolean {
+    fun allowed(context: Context): Boolean {
         if (needsRuntimePermission(context)) return false
         val manager = getManager(context)
         if (!manager.areNotificationsEnabled()) return false
@@ -261,8 +261,13 @@ internal object BillAlarms {
             if (NoticeCenter.on(context,it,it=="platform")) (m[it] as? String)?.take(48)?.takeIf { v -> v.isNotBlank() } else null
         }
         val text = if (total==1 && parts.isNotEmpty()) parts.joinToString(" · ") else "已记入 $total 笔，点击查看流水"
+        val short = when {
+            total > 1 -> "已记${total}笔"
+            NoticeCenter.on(context,"amount",false) -> m["amount"] as? String
+            else -> null
+        }
         if (notify(context,false,text,posted=true,route=if(total==1 && id.isNotEmpty()) "view:$id" else "ledger",
-            tag=if(merge) "success" else id, short=if (total==1 && NoticeCenter.on(context,"amount",false)) m["amount"] as? String else null))
+            tag=if(merge) "success" else id, short=short))
             p.edit().putLong("_last",if(merge) now else -60000L).putInt("_count",total).apply()
     }
 
@@ -291,6 +296,7 @@ internal object BillAlarms {
                 .apply {
                     if (posted) {
                         data = Uri.Builder().scheme("ledgerlens").authority("notice").appendPath(route).build()
+                        putExtra("noticeToken",NoticeCenter.token(context))
                         putExtra("noticeRoute",route)
                     }
                     if (key != null) {
@@ -326,7 +332,7 @@ internal object BillAlarms {
             }
             if (live && Build.VERSION.SDK_INT >= 36) {
                 builder.extras.putBoolean("android.requestPromotedOngoing", true)
-                runCatching { builder.setShortCriticalText(when {
+                runCatching { builder.javaClass.getMethod("setShortCriticalText",CharSequence::class.java).invoke(builder,when {
                     test -> "测试"
                     posted -> if (locked) "已记账" else short ?: "已记账"
                     until>0 -> "即将到期"
@@ -373,9 +379,11 @@ internal object BillAlarms {
             val op = NoticeCenter.intent(context,NoticeCenter.TEST)
             val at = System.currentTimeMillis()+3000L
             val am = context.getSystemService(AlarmManager::class.java)
-            if (NoticeCenter.exact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,op)
-            else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,op)
+            val exact = NoticeCenter.exact(context) && runCatching {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,op)
+            }.isSuccess
+            if (!exact) {
+                runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,op) }
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ queue.execute { deliverTest(context) } },3000)
             }
             preferences(context).edit().putLong("testAt",at).apply()
@@ -455,8 +463,11 @@ internal object BillAlarms {
         if (!scheduled && (prior.next != NONE || previous.enabled)) {
             try { manager.cancel(alarm(context)) } catch (_: Exception) { error = true }
         }
-        val extra = runCatching { NoticeCenter.early(context) }.getOrElse { error = true; false }
+        val failedBase = error
+        var failedExtra = false
+        val extra = runCatching { NoticeCenter.early(context) }.getOrElse { error = true; failedExtra = true; false }
         return mapOf(
+            "failed" to listOf(failedBase,failedExtra).count { it },
             "queued" to listOf(scheduled,extra).count { it },
             "precise" to precise,
             "granted" to granted,
@@ -482,7 +493,10 @@ class BillAlarmReceiver : BroadcastReceiver() {
             try {
                 when(intent.action) {
                     NoticeCenter.TEST -> BillAlarms.deliverTest(app)
-                    NoticeCenter.EARLY -> NoticeCenter.early(app,true)
+                    NoticeCenter.EARLY -> {
+                        BillAlarms.schedule(app)
+                        NoticeCenter.early(app,true)
+                    }
                     else -> BillAlarms.schedule(app)
                 }
             } catch (_: Exception) {
@@ -494,4 +508,3 @@ class BillAlarmReceiver : BroadcastReceiver() {
         }
     }
 }
-
