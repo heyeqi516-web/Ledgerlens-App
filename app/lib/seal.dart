@@ -698,7 +698,8 @@ class _AccountPassState extends State<_AccountPass>
             },
             child: const SizedBox.expand(),
           ),
-        );
+        ),
+      );
 
     final statusInk = alert != null && light ? const Color(0xffa64537) : fg;
     late final footer = Row(
