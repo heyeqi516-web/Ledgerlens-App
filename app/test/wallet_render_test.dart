@@ -224,7 +224,7 @@ void main() {
   );
 
   testWidgets(
-    'the narrow film tab peels vertically either way and can reverse before release',
+    'the wide film tab follows diagonal pulls and can reverse before release',
     (t) async {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _open(t);
@@ -233,10 +233,10 @@ void main() {
       final card = (o.book as LedgerBook).usable[2];
       for (final direction in [-1.0, 1.0]) {
         final tab = _peel(card);
-        expect(t.getSize(tab).width, lessThanOrEqualTo(56));
+        expect(t.getSize(tab).width, greaterThan(100));
         final start = t.getCenter(tab);
         final g = await t.startGesture(start);
-        await g.moveBy(Offset(-3, direction * 109));
+        await g.moveBy(Offset(-109, direction * 32));
         await t.pump();
         expect(_preview(2), findsOneWidget);
         await g.moveTo(start + Offset(-2, direction * 8));
@@ -245,7 +245,7 @@ void main() {
         expect(o.unveiled, isEmpty);
         await t.timedDrag(
           tab,
-          Offset(-4, direction * 129),
+          Offset(-280, direction * 36),
           const Duration(milliseconds: 500),
         );
         await t.pumpAndSettle();
@@ -257,7 +257,7 @@ void main() {
   );
 
   testWidgets(
-    'the right face peels vertically, turns sideways, and keeps the centre scrollable',
+    'outside the film grip normal swipes turn the card and scroll',
     (t) async {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _open(t, compact: true);
@@ -266,23 +266,11 @@ void main() {
       final card = (o.book as LedgerBook).usable[2];
       Offset start() {
         final rect = t.getRect(_bank(2));
-        return rect.center + Offset(rect.width * .18, 0);
+        return rect.center - Offset(rect.width * .10, 0);
       }
 
       expect(find.textContaining('揭膜'), findsNothing);
       expect(start().dx, lessThan(t.getRect(_peel(card)).left));
-      for (final dy in [-111.0, 111.0]) {
-        await t.timedDragFrom(
-          start(),
-          Offset(-4, dy),
-          const Duration(milliseconds: 440),
-        );
-        await t.pumpAndSettle();
-        expect(o.account, card.id);
-        expect(o.unveiled, contains(card.id));
-        await tap(t, '贴回膜');
-      }
-
       final horizontal = await t.startGesture(start());
       await horizontal.moveBy(const Offset(-96, 5));
       await t.pump(const Duration(milliseconds: 160));
@@ -305,7 +293,7 @@ void main() {
   );
 
   testWidgets(
-    'the small summary card uses the same vertical pull without a printed hint',
+    'the small summary card uses the same sideways pull without a printed hint',
     (t) async {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await boot(t, classic: true, referenceSurface: true);
@@ -321,7 +309,7 @@ void main() {
       expect(tab.hitTestable(), findsOneWidget);
       await t.timedDrag(
         tab,
-        const Offset(-2, 75),
+        Offset(-t.getSize(tab).width * 1.6, 6),
         const Duration(milliseconds: 440),
       );
       await t.pumpAndSettle();

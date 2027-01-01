@@ -629,99 +629,76 @@ class _AccountPassState extends State<_AccountPass>
               ),
             ),
     );
-    Widget grip(double w, double height) {
-      final span = height * (small ? .68 : .76);
-      final edge = small ? w * .47 + 8 : 52.0;
-      final edgeHeight = small ? span : math.min(82.0, span);
-      void begin(DragStartDetails d, {bool vertical = false}) {
-        if (dragging ||
-            !_canTrack ||
-            host.activePointers.length != 1 ||
-            !TickerMode.valuesOf(context).enabled ||
-            ModalRoute.isCurrentOf(context) != true) {
-          return;
-        }
-        _route = ModalRoute.of(context);
-        _gesture = _identity;
-        if (WidgetsBinding.instance.lifecycleState ==
-            AppLifecycleState.resumed) {
-          _ink = _balanceInk(context, amount, sign, a.unit, small, fg);
-        }
-        dragging = true;
-        WidgetsBinding.instance.addObserver(this);
-        WidgetsBinding.instance.pointerRouter.addGlobalRoute(_otherPointer);
-        curl.stop();
-        final reach = vertical ? span : edgeHeight;
-        pull.begin(d.localPosition, height, reach, curl.value, vertical);
-        lastNotch = notch;
-        setState(() {});
-      }
-
-      void update(DragUpdateDetails d) {
-        if (!_currentDrag) return _interrupt();
-        curl.value = pull.update(d.localPosition, w, height);
-        if (notch > lastNotch) {
-          lastNotch = notch;
-          host.tick();
-        }
-      }
-
-      void finish(DragEndDetails d) {
-        if (!_currentDrag) return _interrupt();
-        final speed = d.primaryVelocity ?? 0;
-        final opening = pull.vertical ? speed * pull.direction : -speed;
-        if (curl.value >= .60 || (curl.value > .26 && opening > 950)) {
-          toggle(true);
-        } else {
-          cancel();
-        }
-      }
-
-      // The right side accepts pulls in either vertical direction. Only the
-      // physical tab owns a sideways peel, so a normal swipe across the face
-      // still turns the pass. The centre and left scroll the page freely.
-      return Positioned(
-        right: small ? -8 : 0,
-        top: (height - span) / 2,
-        width: small ? edge : math.max(edge, w * .43),
-        height: span,
+    Widget grip(double w, double height) => Positioned(
+        right: small ? -8 : -15,
+        top: height * .28,
+        width: w * .47 + (small ? 8 : 15),
+        height: height * .48,
         child: Semantics(
           button: true,
           label: '撕开保护膜查看$label',
           onTap: () => toggle(true),
           child: GestureDetector(
+            key: Key('peel-${a.id}'),
+            // A touch on the tab belongs to the sheet. It should
+            // neither open a menu nor collapse the wallet.
             excludeFromSemantics: true,
+            onTap: () {},
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
-            onVerticalDragStart: (d) => begin(d, vertical: true),
-            onVerticalDragUpdate: update,
-            onVerticalDragEnd: finish,
-            onVerticalDragCancel: () {
-              if (pull.vertical) cancel();
+            onHorizontalDragStart: (d) {
+              if (dragging ||
+                  !_canTrack ||
+                  host.activePointers.length != 1 ||
+                  !TickerMode.valuesOf(context).enabled ||
+                  ModalRoute.isCurrentOf(context) != true) {
+                return;
+              }
+              _route = ModalRoute.of(context);
+              _gesture = _identity;
+              if (WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed) {
+                _ink = _balanceInk(
+                  context,
+                  amount,
+                  sign,
+                  a.unit,
+                  small,
+                  fg,
+                );
+              }
+              dragging = true;
+              WidgetsBinding.instance.addObserver(this);
+              WidgetsBinding.instance.pointerRouter
+                  .addGlobalRoute(_otherPointer);
+              curl.stop();
+              pull.begin(d.localPosition, height, curl.value);
+              lastNotch = notch;
+              setState(() {});
             },
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox(
-                width: edge,
-                height: edgeHeight,
-                child: GestureDetector(
-                  key: Key('peel-${a.id}'),
-                  excludeFromSemantics: true,
-                  behavior: HitTestBehavior.opaque,
-                  dragStartBehavior: DragStartBehavior.down,
-                  onHorizontalDragStart: begin,
-                  onHorizontalDragUpdate: update,
-                  onHorizontalDragEnd: finish,
-                  onHorizontalDragCancel: () {
-                    if (!pull.vertical) cancel();
-                  },
-                ),
-              ),
-            ),
+            onHorizontalDragUpdate: (d) {
+              if (!_currentDrag) return _interrupt();
+              curl.value = pull.update(d.localPosition, w);
+              final crossed = notch;
+              if (crossed > lastNotch) {
+                lastNotch = crossed;
+                host.tick();
+              }
+            },
+            onHorizontalDragCancel: cancel,
+            onHorizontalDragEnd: (d) {
+              if (!_currentDrag) return _interrupt();
+              if (curl.value >= .60 ||
+                  (curl.value > .26 &&
+                      (d.primaryVelocity ?? 0) < -950)) {
+                toggle(true);
+              } else {
+                cancel();
+              }
+            },
+            child: const SizedBox.expand(),
           ),
-        ),
-      );
-    }
+        );
 
     final statusInk = alert != null && light ? const Color(0xffa64537) : fg;
     late final footer = Row(
@@ -1149,8 +1126,6 @@ class _ExposedInk extends CustomPainter {
 /// the crease normal from the displacement, not the last pointer velocity.
 class _FilmPull {
   Offset down = Offset.zero;
-  bool vertical = false;
-  double direction = 0;
   double start = 0, slope = 0, grip = .5, release = 1;
   bool get leaving => release < 1;
 
@@ -1160,30 +1135,16 @@ class _FilmPull {
     release = 1;
   }
 
-  void begin(
-    Offset position,
-    double height,
-    double span,
-    double progress,
-    bool alongEdge,
-  ) {
+  void begin(Offset position, double height, double progress) {
     down = position;
-    grip = unit(.5 + (position.dy - span / 2) / height);
+    grip = unit(.28 + position.dy / height);
     start = progress;
     release = 1;
-    vertical = alongEdge;
-    direction = 0;
   }
 
-  double update(Offset position, double width, double height) {
+  double update(Offset position, double width) {
     final d = position - down;
-    direction = d.dy.sign;
-    // Retain the displacement of the dominant axis for this drag. Pulling
-    // back towards the starting point physically lays the film down again.
-    final distance = vertical
-        ? math.max(d.dy.abs() * width / (.74 * height), -d.dx)
-        : -d.dx;
-    final travel = start * width + distance;
+    final travel = start * width - d.dx;
     slope = (d.dy / math.max(.12 * width, travel)).clamp(-1.22, 1.22);
     // Leave space on the controller for the flight after release.
     return (travel / width).clamp(0.0, .98);
