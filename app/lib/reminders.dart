@@ -1,5 +1,8 @@
 part of 'main.dart';
 
+final _earlyRuleCache =
+    Expando<({int revision, int anchor, List<Json> rules})>();
+
 /// A compact union of reminder days, with one bit per civil date. The Android
 /// receiver needs no access to accounts, titles, amounts or identifiers. The
 /// last supported civil date takes fewer than 14 KiB even at the 1900 boundary.
@@ -210,16 +213,27 @@ extension _Reminders on _OverviewState {
       }
     }
     if (!mounted) return null;
+    var cached = _earlyRuleCache[book];
+    if (active &&
+        (cached == null ||
+            cached.revision != book.revision ||
+            cached.anchor != anchor)) {
+      cached = (
+        revision: book.revision,
+        anchor: anchor,
+        rules: [
+          for (final p in book.plans.values.where((e) => e.remind && !e.paused))
+            _earlyRule(p, anchor, dayOffset(now)),
+        ],
+      );
+      _earlyRuleCache[book] = cached;
+    }
     return _reminderCall('sync', {
       'enabled': active,
       'minute': reminderMinute,
       'anchor': dates.anchor,
       'days': dates.encoded,
-      'earlyRules': [
-        if (active)
-          for (final p in book.plans.values.where((e) => e.remind && !e.paused))
-            _earlyRule(p, anchor, dayOffset(now)),
-      ],
+      'earlyRules': active ? cached!.rules : <Json>[],
       'creditKeys': [
         if (active)
           for (final p in book.plans.values.where(
