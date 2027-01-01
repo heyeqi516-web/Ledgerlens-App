@@ -86,7 +86,9 @@ extension _PaymentActions on _OverviewState {
         }
       }
       state.rows = pending;
-      if (pending.isEmpty) await _reminderCall('clearReview');
+      if (pending.isEmpty) {
+        await _reminderCall('clearReview');
+      }
       final ids = pending.map((p) => p.id).toSet();
       state.choices.removeWhere((k, _) => !ids.contains(k));
       state.cards.removeWhere((k, _) => !ids.contains(k));
@@ -247,8 +249,9 @@ extension _PaymentActions on _OverviewState {
       }
       if (await _saveReceipts(original, _paymentScope, [row.id])) {
         payments.message = accept ? '已记入' : '已忽略';
-        if (payments.rows.every((r) => r.processed(book)))
+        if (payments.rows.every((r) => r.processed(book))) {
           await _reminderCall('clearReview');
+        }
       }
     } on FormatException catch (e) {
       payments.message = e.message;
