@@ -49,7 +49,7 @@ void main() {
   setUp(() => setBookDay(sampleDay));
   testWidgets('home opens subscriptions with totals above forecast', (t) async {
     await boot(t, classic: true, size: const Size(360, 725));
-    await hit(t, find.text('周期账单'));
+    await hit(t, find.text('18 个'));
     expect(find.text('月均固定支出 · 18 项'), findsOneWidget);
     expect(by('bill-auto'), findsOneWidget);
     expect(find.text('待扣'), findsOneWidget);
