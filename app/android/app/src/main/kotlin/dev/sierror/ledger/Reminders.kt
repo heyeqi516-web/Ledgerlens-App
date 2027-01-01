@@ -35,6 +35,16 @@ internal class Reminders(private val screen: Activity) {
 
     fun handle(call: MethodCall, reply: MethodChannel.Result) {
         when (call.argument<String>("operation")) {
+            "clearReview" -> {
+                val nm=app.getSystemService(NotificationManager::class.java)
+                for(tag in listOf("review","duplicate")) nm.cancel(tag,4053)
+                NoticeCenter.prefs(app).edit().remove("_review").remove("_duplicate").apply()
+                reply.success(null)
+            }
+            "clearFailure" -> {
+                app.getSystemService(NotificationManager::class.java).cancel("failure",4053)
+                reply.success(null)
+            }
             "options" -> {
                 val edit = NoticeCenter.prefs(app).edit()
                 val key = call.argument<String>("key")
@@ -57,7 +67,9 @@ internal class Reminders(private val screen: Activity) {
                 val targets = call.argument<List<String>>("targets").orEmpty().toSet()
                 onWorker(reply) {
                     val p = NoticeCenter.prefs(app)
-                    val early = call.argument<List<String>>("early").orEmpty().toSet()
+                    val rules=org.json.JSONArray(call.argument<List<Map<String,Any>>>("earlyRules").orEmpty()).toString()
+                    p.edit().putString("_rules",rules).apply()
+                    val early = NoticeCenter.targets(app)
                     val keys = early.map { it.substringAfter('|') }.toSet()
                     for (old in p.getStringSet("_early",null).orEmpty()-early) {
                         val key = old.substringAfter('|')
@@ -249,7 +261,7 @@ internal object BillAlarms {
                 "duplicate" -> "有疑似重复的支付记录，请核对"
                 else -> "有支付记录需要确认"
             }
-            if (notify(context,false,body,posted=true,route="review",tag=kind))
+            if (notify(context,false,body,posted=true,route=if(kind=="failure") "saveFailure" else "review",tag=kind))
                 p.edit().putString("_"+kind,fingerprint).apply()
             return
         }
@@ -342,7 +354,7 @@ internal object BillAlarms {
             val notification = builder
                 .setSmallIcon(R.drawable.ic_bill_reminder)
                 .setColor(0xffbf5838.toInt())
-                .setContentTitle(if (route=="review") "支付记录待处理" else if (posted) "自动记账完成" else if (test) "Ledgerlens 通知测试" else "周期账单提醒")
+                .setContentTitle(if (route=="saveFailure") "账本保存失败" else if (route=="review") "支付记录待处理" else if (posted) "自动记账完成" else if (test) "Ledgerlens 通知测试" else "周期账单提醒")
                 .setContentText(visibleBody)
                 .setStyle(Notification.BigTextStyle().bigText(visibleBody))
                 .setOngoing(live)

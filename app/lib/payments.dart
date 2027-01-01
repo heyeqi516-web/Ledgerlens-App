@@ -57,14 +57,12 @@ extension _PaymentActions on _OverviewState {
       state.configured = data['configured'] == true;
       state.full = data['full'] == true;
       final raw = jsonDecode(data['rows'] as String) as List;
-      final incoming = raw
-          .map(PaymentReceipt.read)
-          .whereType<PaymentReceipt>()
-          .toList();
+      final incoming =
+          raw.map(PaymentReceipt.read).whereType<PaymentReceipt>().toList();
       final consumed = <String>[];
       int added = 0;
-      final notices = <(Entry,String)>[];
-      final known = state.rows.map((r)=>r.id).toSet();
+      final notices = <(Entry, String)>[];
+      final known = state.rows.map((r) => r.id).toSet();
       final pending = <PaymentReceipt>[];
       for (final row in incoming) {
         if (!row.processed(book) &&
@@ -75,7 +73,7 @@ extension _PaymentActions on _OverviewState {
             !state.choices.containsKey(row.id) &&
             row.canPost(book)) {
           try {
-            notices.add((row.post(book),row.label));
+            notices.add((row.post(book), row.label));
             added++;
           } on FormatException {
             state.message = '有记录需确认';
@@ -88,6 +86,7 @@ extension _PaymentActions on _OverviewState {
         }
       }
       state.rows = pending;
+      if (pending.isEmpty) await _reminderCall('clearReview');
       final ids = pending.map((p) => p.id).toSet();
       state.choices.removeWhere((k, _) => !ids.contains(k));
       state.cards.removeWhere((k, _) => !ids.contains(k));
@@ -97,21 +96,25 @@ extension _PaymentActions on _OverviewState {
       }
       if (consumed.isNotEmpty) {
         if (!await _saveReceipts(original, scope, consumed)) {
-          if (mounted && identical(book,original) && diskIssue) await _postMessage('failure');
+          if (mounted && identical(book, original) && diskIssue)
+            await _postMessage('failure');
           return;
         }
       }
       if (!mounted || !identical(book, original)) return;
       if (added > 0) {
         state.message = '已记入 $added 笔';
-        for (final (e,source) in notices) {
-          if (!mounted || !identical(book,original)) return;
-          await _postMessage('success',entry:e,platform:source);
+        for (final (e, source) in notices) {
+          if (!mounted || !identical(book, original)) return;
+          await _postMessage('success', entry: e, platform: source);
         }
       }
-      for(final row in pending.where((r)=>!known.contains(r.id))) {
-        if (!mounted || !identical(book,original)) return;
-        await _postMessage(row.possibleDuplicate(book)?'duplicate':'review',fingerprint:row.id.hashCode.toString());
+      for (final row in pending.where((r) => !known.contains(r.id))) {
+        if (!mounted || !identical(book, original)) return;
+        await _postMessage(
+          row.possibleDuplicate(book) ? 'duplicate' : 'review',
+          fingerprint: row.id.hashCode.toString(),
+        );
       }
       if (!state.open &&
           !hidden &&
@@ -244,6 +247,8 @@ extension _PaymentActions on _OverviewState {
       }
       if (await _saveReceipts(original, _paymentScope, [row.id])) {
         payments.message = accept ? '已记入' : '已忽略';
+        if (payments.rows.every((r) => r.processed(book)))
+          await _reminderCall('clearReview');
       }
     } on FormatException catch (e) {
       payments.message = e.message;
@@ -273,9 +278,8 @@ extension _PaymentActions on _OverviewState {
 
   Widget paymentBody(BuildContext ctx) {
     final p = payments;
-    final warning = ctx.dark
-        ? const Color(0xffffce85)
-        : const Color(0xff78420b);
+    final warning =
+        ctx.dark ? const Color(0xffffce85) : const Color(0xff78420b);
     final on =
         book.options['payment.wx'] == true ||
         book.options['payment.ali'] == true;
@@ -309,10 +313,14 @@ extension _PaymentActions on _OverviewState {
           _ServiceRow(
             '扣款账户',
             () => choose(id),
-            value: account.isEmpty
-                ? '未绑定'
-                : accounts.where((a) => a.id == account).firstOrNull?.name ??
-                      '请重选',
+            value:
+                account.isEmpty
+                    ? '未绑定'
+                    : accounts
+                            .where((a) => a.id == account)
+                            .firstOrNull
+                            ?.name ??
+                        '请重选',
           ),
       ]);
     }
@@ -361,9 +369,10 @@ extension _PaymentActions on _OverviewState {
                       vertical: 12,
                     ),
                     decoration: BoxDecoration(
-                      color: ctx.dark
-                          ? const Color(0xff382c1e)
-                          : const Color(0xfffff2dc),
+                      color:
+                          ctx.dark
+                              ? const Color(0xff382c1e)
+                              : const Color(0xfffff2dc),
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Row(
@@ -426,9 +435,9 @@ extension _PaymentActions on _OverviewState {
                           '自动入账',
                           active && !p.busy
                               ? () => _paymentSetting(
-                                  'payment.auto',
-                                  book.options['payment.auto'] != true,
-                                )
+                                'payment.auto',
+                                book.options['payment.auto'] != true,
+                              )
                               : null,
                           on: active && book.options['payment.auto'] == true,
                         ),
@@ -471,21 +480,21 @@ extension _PaymentActions on _OverviewState {
                                 p.busy
                                     ? null
                                     : () async {
-                                        final id = await settlementCard(
-                                          p.selected(row).account(book),
-                                        );
-                                        if (!mounted ||
-                                            id == null ||
-                                            !p.rows.contains(row)) {
-                                          return;
-                                        }
-                                        if (id == row.account(book)) {
-                                          p.cards.remove(row.id);
-                                        } else {
-                                          p.cards[row.id] = id;
-                                        }
-                                        p.update();
-                                      },
+                                      final id = await settlementCard(
+                                        p.selected(row).account(book),
+                                      );
+                                      if (!mounted ||
+                                          id == null ||
+                                          !p.rows.contains(row)) {
+                                        return;
+                                      }
+                                      if (id == row.account(book)) {
+                                        p.cards.remove(row.id);
+                                      } else {
+                                        p.cards[row.id] = id;
+                                      }
+                                      p.update();
+                                    },
                                 key: Key('once-${row.id}'),
                                 value: book.nameOf(
                                   p.selected(row).account(book),
@@ -499,9 +508,8 @@ extension _PaymentActions on _OverviewState {
                                             ?.id ??
                                         '',
                                   );
-                                  final item = id == null
-                                      ? null
-                                      : book.category(id);
+                                  final item =
+                                      id == null ? null : book.category(id);
                                   if (mounted && item != null) {
                                     p.choices[row.id] = item;
                                     p.update();
@@ -516,15 +524,17 @@ extension _PaymentActions on _OverviewState {
                                 mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
                                   TextButton(
-                                    onPressed: p.busy || diskIssue
-                                        ? null
-                                        : () => reviewPayment(row, false),
+                                    onPressed:
+                                        p.busy || diskIssue
+                                            ? null
+                                            : () => reviewPayment(row, false),
                                     child: const Text('忽略'),
                                   ),
                                   FilledButton(
-                                    onPressed: p.busy || diskIssue
-                                        ? null
-                                        : () => reviewPayment(row, true),
+                                    onPressed:
+                                        p.busy || diskIssue
+                                            ? null
+                                            : () => reviewPayment(row, true),
                                     child: const Text('确认记入'),
                                   ),
                                 ],

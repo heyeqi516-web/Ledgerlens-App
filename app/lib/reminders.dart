@@ -30,9 +30,8 @@ class BillReminderDates {
   static BillReminderDates collect(LedgerBook book, {required DateTime now}) {
     final anchor = ordinal(now);
     final first = dayOffset(now), last = lastDay;
-    final active = book.plans.values
-        .where((p) => p.remind && !p.paused)
-        .toList();
+    final active =
+        book.plans.values.where((p) => p.remind && !p.paused).toList();
     if (book.demo || first > last || active.isEmpty) {
       return BillReminderDates._(anchor, '');
     }
@@ -175,6 +174,20 @@ extension _Reminders on _OverviewState {
     }
   }
 
+  Json _earlyRule(Entry p, int anchor, int first) {
+    final bits = List<int>.filled(((lastDay - first) >> 3) + 1, 0);
+    for (final e in book.occurrences(p, first, lastDay)) {
+      final n = e.day - first;
+      bits[n >> 3] |= 1 << (n & 7);
+    }
+    return {
+      'id': p.id,
+      'time': p.time,
+      'anchor': anchor,
+      'bits': base64Encode(bits),
+    };
+  }
+
   Future<Json?> _synchronizeBills() async {
     final clock = DateTime.now();
     final now = BillReminderDates.projectionStart(clock);
@@ -202,22 +215,35 @@ extension _Reminders on _OverviewState {
       'minute': reminderMinute,
       'anchor': dates.anchor,
       'days': dates.encoded,
-      'early': [
+      'earlyRules': [
         if (active)
           for (final p in book.plans.values.where((e) => e.remind && !e.paused))
-            for (final e in book.occurrences(p, dayOffset(clock), dayOffset(clock)+45))
-              '${DateTime.tryParse("${dateAt(e.day).toIso8601String().split("T").first}T${e.time}")?.millisecondsSinceEpoch??0}|${e.occurrenceKey}',
+            _earlyRule(p, anchor, dayOffset(now)),
       ],
       'creditKeys': [
-        if(active)
-          for(final p in book.plans.values.where((e)=> e.remind && !e.paused && e.intent==Flow.transfer && book.card(e.to)?.type.debtLike==true))
-            for(final e in book.occurrences(p, dayOffset(clock),dayOffset(clock)+52)) e.occurrenceKey,
+        if (active)
+          for (final p in book.plans.values.where(
+            (e) =>
+                e.remind &&
+                !e.paused &&
+                e.intent == Flow.transfer &&
+                book.card(e.to)?.type.debtLike == true,
+          ))
+            for (final e in book.occurrences(
+              p,
+              dayOffset(clock),
+              dayOffset(clock) + 52,
+            ))
+              e.occurrenceKey,
       ],
       'targets': [
         if (active)
           for (final p in book.plans.values.where((e) => e.remind && !e.paused))
-            for (final e in book.occurrences(p, dayOffset(clock) + p.reminderLead - 1,
-                dayOffset(clock) + p.reminderLead + 45))
+            for (final e in book.occurrences(
+              p,
+              dayOffset(clock) + p.reminderLead - 1,
+              dayOffset(clock) + p.reminderLead + 45,
+            ))
               '${BillReminderDates.ordinal(dateAt(e.day - p.reminderLead))}|${e.occurrenceKey}',
       ],
     });
@@ -230,7 +256,7 @@ extension _Reminders on _OverviewState {
 
   Future<void> reminderPage() => preferenceScreen(
     '消息通知',
-    (ctx, refresh) => [_ReminderControls(this),_NoticeTools(this,'消息通知')],
+    (ctx, refresh) => [_ReminderControls(this), _NoticeTools(this, '消息通知')],
     help: const [
       ('默认提前时间', '只用于新账单。已有账单可在编辑时单独调整。'),
       ('收不到提醒', '先发一条测试通知。若未收到，请检查系统通知、后台运行和省电限制。'),
@@ -436,69 +462,71 @@ class _ReminderControlsState extends State<_ReminderControls>
 
   Future<void> chooseDefault() async {
     const values = [-1, 0, 1, 3, 7];
-    final lead = owner.classic
-        ? await owner.serviceSheet<int>(
-            (ctx) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                owner.serviceTitle('默认提前时间'),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Text(
-                    '只影响新账单，可单独调整。',
-                    style: type(13.5, color: ctx.secondary, height: 1.45),
+    final lead =
+        owner.classic
+            ? await owner.serviceSheet<int>(
+              (ctx) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  owner.serviceTitle('默认提前时间'),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Text(
+                      '只影响新账单，可单独调整。',
+                      style: type(13.5, color: ctx.secondary, height: 1.45),
+                    ),
                   ),
-                ),
-                for (final n in values)
-                  Semantics(
-                    button: true,
-                    selected: n == owner._leadPreference,
-                    child: GestureDetector(
-                      key: Key('reminder-lead-$n'),
-                      onTap: () => Navigator.pop(ctx, n),
-                      behavior: HitTestBehavior.opaque,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                        constraints: const BoxConstraints(minHeight: 56),
-                        decoration: BoxDecoration(
-                          color: n == owner._leadPreference
-                              ? ctx.text.withValues(
-                                  alpha: ctx.dark ? .09 : .065,
-                                )
-                              : null,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _leadName(n),
-                                style: type(16.1, weight: strong),
+                  for (final n in values)
+                    Semantics(
+                      button: true,
+                      selected: n == owner._leadPreference,
+                      child: GestureDetector(
+                        key: Key('reminder-lead-$n'),
+                        onTap: () => Navigator.pop(ctx, n),
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                          constraints: const BoxConstraints(minHeight: 56),
+                          decoration: BoxDecoration(
+                            color:
+                                n == owner._leadPreference
+                                    ? ctx.text.withValues(
+                                      alpha: ctx.dark ? .09 : .065,
+                                    )
+                                    : null,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _leadName(n),
+                                  style: type(16.1, weight: strong),
+                                ),
                               ),
-                            ),
-                            if (n == owner._leadPreference) ...[
-                              Icon(
-                                Icons.check_rounded,
-                                color: ctx.link,
-                                size: 24,
-                              ),
-                              const SizedBox(width: 8),
+                              if (n == owner._leadPreference) ...[
+                                Icon(
+                                  Icons.check_rounded,
+                                  color: ctx.link,
+                                  size: 24,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          )
-        : await owner.choice<int>('默认提前时间', [
-            for (final n in values) (n, _leadName(n)),
-          ], current: owner._leadPreference);
+                ],
+              ),
+            )
+            : await owner.choice<int>('默认提前时间', [
+              for (final n in values) (n, _leadName(n)),
+            ], current: owner._leadPreference);
     if (lead != null && mounted) await save('bill.lead', lead);
   }
 
@@ -621,21 +649,23 @@ class _ReminderControlsState extends State<_ReminderControls>
               () => operate(access),
               key: const Key('reminder-access'),
               icon: Icons.notifications_none_rounded,
-              value: granted
-                  ? '已开启'
-                  : !checked
-                  ? '检查中'
-                  : canRequest
-                  ? '允许通知'
-                  : '未开启',
+              value:
+                  granted
+                      ? '已开启'
+                      : !checked
+                      ? '检查中'
+                      : canRequest
+                      ? '允许通知'
+                      : '未开启',
             ),
           _ServiceRow(
             limited ? '后台运行受限' : '后台运行',
             () => operate(() => openSystem('background')),
             key: const Key('reminder-background'),
-            icon: limited
-                ? Icons.warning_amber_rounded
-                : Icons.battery_4_bar_outlined,
+            icon:
+                limited
+                    ? Icons.warning_amber_rounded
+                    : Icons.battery_4_bar_outlined,
             detail: limited ? '省电限制可能延迟提醒' : '',
           ),
           _ServiceRow(
@@ -670,23 +700,26 @@ class _ReminderControlsState extends State<_ReminderControls>
           ),
           _BillSetting(
             key: const Key('reminder-access'),
-            icon: granted
-                ? Icons.notifications_none_rounded
-                : Icons.notifications_off_outlined,
-            title: granted
-                ? '系统通知已开启'
-                : canRequest
-                ? '允许 Ledger 发送通知'
-                : '系统通知设置',
+            icon:
+                granted
+                    ? Icons.notifications_none_rounded
+                    : Icons.notifications_off_outlined,
+            title:
+                granted
+                    ? '系统通知已开启'
+                    : canRequest
+                    ? '允许 Ledger 发送通知'
+                    : '系统通知设置',
             subtitle: granted ? '点此查看系统通知设置' : '关闭时，仍可在周期账单中查看待办',
             warning: denied && owner.remindersEnabled,
             tap: () => operate(access),
           ),
           _BillSetting(
             key: const Key('reminder-background'),
-            icon: limited
-                ? Icons.warning_amber_rounded
-                : Icons.battery_saver_outlined,
+            icon:
+                limited
+                    ? Icons.warning_amber_rounded
+                    : Icons.battery_saver_outlined,
             title: limited ? '后台运行受限' : '后台与电池设置',
             subtitle: '省电限制可能推迟提醒，点此打开应用详情',
             warning: limited,
@@ -757,13 +790,14 @@ class _BillSetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final classic = context.classic;
-    final ink = warning
-        ? (classic
-              ? (context.dark
+    final ink =
+        warning
+            ? (classic
+                ? (context.dark
                     ? const Color(0xffff8a62)
                     : const Color(0xffbd410b))
-              : context.accent)
-        : context.text;
+                : context.accent)
+            : context.text;
     return Semantics(
       button: true,
       toggled: flag,
@@ -771,9 +805,10 @@ class _BillSetting extends StatelessWidget {
         onTap: tap,
         behavior: HitTestBehavior.opaque,
         child: Padding(
-          padding: classic
-              ? const EdgeInsets.fromLTRB(16, 10, 16, 10)
-              : const EdgeInsets.fromLTRB(15, 15, 13, 15),
+          padding:
+              classic
+                  ? const EdgeInsets.fromLTRB(16, 10, 16, 10)
+                  : const EdgeInsets.fromLTRB(15, 15, 13, 15),
           child: Row(
             children: [
               Icon(icon, size: classic ? 23 : 22, color: ink),

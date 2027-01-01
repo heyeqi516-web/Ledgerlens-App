@@ -40,10 +40,10 @@ class _OverviewState extends State<Overview>
       widget.memoryBook ??
       (classic
           ? LedgerBook.showcase(
-              extended:
-                  const bool.fromEnvironment('LEDGER_LARGE_DEMO') ||
-                  const bool.fromEnvironment('LEDGER_PROBE'),
-            )
+            extended:
+                const bool.fromEnvironment('LEDGER_LARGE_DEMO') ||
+                const bool.fromEnvironment('LEDGER_PROBE'),
+          )
           : SampleBook());
   final _widgetSync = _DesktopSync();
   void syncPlatform({bool afterSave = false}) {
@@ -92,6 +92,7 @@ class _OverviewState extends State<Overview>
             !RegExp(r'^(view|edit|undo):').hasMatch(next) &&
             !const {
               'review',
+              'saveFailure',
               'ledger',
               'home',
               'add',
@@ -144,6 +145,12 @@ class _OverviewState extends State<Overview>
       });
     } else if (next == 'add') {
       await edit(date: 0);
+    } else if (next == 'saveFailure') {
+      final ok = await persist();
+      if (mounted) {
+        notice(ok ? '账本已保存' : '仍未保存，请检查设备存储后重试');
+        await plansPage();
+      }
     } else if (next == 'review') {
       await paymentPage();
     } else if (RegExp(r'^(view|edit|undo):').hasMatch(next)) {
@@ -155,9 +162,10 @@ class _OverviewState extends State<Overview>
       final split = key.lastIndexOf('@');
       final plan = split > 0 ? book.plans[key.substring(0, split)] : null;
       final due = split > 0 ? parseDate(key.substring(split + 1)) : null;
-      final row = plan == null || due == null
-          ? null
-          : book.occurrences(plan, due, due).firstOrNull;
+      final row =
+          plan == null || due == null
+              ? null
+              : book.occurrences(plan, due, due).firstOrNull;
       if (row == null || row.occurrenceKey != key) {
         await plansPage();
       } else {
@@ -190,9 +198,8 @@ class _OverviewState extends State<Overview>
   set diskIssue(bool failed) {
     _diskIssue = failed;
     message?.markNeedsBuild();
-    widget.writeStatus?.value = failed
-        ? widget.library?.failedStage ?? WriteStage.book
-        : null;
+    widget.writeStatus?.value =
+        failed ? widget.library?.failedStage ?? WriteStage.book : null;
   }
 
   int writeNumber = 0;
@@ -209,7 +216,10 @@ class _OverviewState extends State<Overview>
     if (mounted && request == writeNumber && (diskIssue || !ok)) {
       diskIssue = !ok;
     }
-    if (ok && request == writeNumber) syncPlatform(afterSave: true);
+    if (ok && request == writeNumber) {
+      syncPlatform(afterSave: true);
+      unawaited(_reminderCall('clearFailure'));
+    }
     return ok;
   }
 
@@ -623,9 +633,10 @@ class _OverviewState extends State<Overview>
     if (prefs['summaryFirst'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && scroll.hasClients && tab == 0) {
-          final start = classic
-              ? drawerDistance
-              : hero - MediaQuery.paddingOf(context).top;
+          final start =
+              classic
+                  ? drawerDistance
+                  : hero - MediaQuery.paddingOf(context).top;
           scroll.jumpTo(start.clamp(0.0, scroll.position.maxScrollExtent));
         }
       });
@@ -789,12 +800,13 @@ class _OverviewState extends State<Overview>
     );
     if (classic) {
       final tickets = roll;
-      next = ruler
-          ? next.clamp(
-              tickets.days.first.toDouble(),
-              tickets.days.last.toDouble(),
-            )
-          : tickets.dragTicket(origin, position.value, -px / stride);
+      next =
+          ruler
+              ? next.clamp(
+                tickets.days.first.toDouble(),
+                tickets.days.last.toDouble(),
+              )
+              : tickets.dragTicket(origin, position.value, -px / stride);
     } else if (!ruler) {
       next = next.clamp(committed - .999, committed + .999);
     }
@@ -811,9 +823,8 @@ class _OverviewState extends State<Overview>
     bool coast = false,
   }) {
     if (!coast) detents.stop();
-    target = classic
-        ? roll.nearest(target.toDouble())
-        : target.clamp(first, last);
+    target =
+        classic ? roll.nearest(target.toDouble()) : target.clamp(first, last);
     final start = byTicket ? roll.slotAt(position.value) : position.value;
     final end = byTicket ? roll.slotAt(target.toDouble()) : target.toDouble();
     final dist = end - start;
@@ -842,8 +853,8 @@ class _OverviewState extends State<Overview>
     final spring = SpringSimulation(
       classic
           ? (dist.abs() > 1.5
-                ? const SpringDescription(mass: 1, stiffness: 176, damping: 27)
-                : const SpringDescription(mass: 1, stiffness: 267, damping: 32))
+              ? const SpringDescription(mass: 1, stiffness: 176, damping: 27)
+              : const SpringDescription(mass: 1, stiffness: 267, damping: 32))
           : scrubbing
           ? const SpringDescription(mass: 1, stiffness: 240, damping: 31)
           : const SpringDescription(mass: 1, stiffness: 392, damping: 38),
@@ -868,9 +879,10 @@ class _OverviewState extends State<Overview>
     }
     final v = -velocity / stride;
     if (classic) {
-      final target = ruler
-          ? roll.releaseRuler(position.value, reduce ? 0 : v)
-          : roll.releaseTicket(origin, position.value, -velocity);
+      final target =
+          ruler
+              ? roll.releaseRuler(position.value, reduce ? 0 : v)
+              : roll.releaseTicket(origin, position.value, -velocity);
       settle(target, velocity: v, byTicket: !ruler, coast: true);
       return;
     }
@@ -883,11 +895,12 @@ class _OverviewState extends State<Overview>
     }
     final delta = position.value - committed;
     final flick = velocity.abs() > 530;
-    final direction = flick
-        ? v.sign
-        : delta.abs() > .245
-        ? delta.sign
-        : 0.0;
+    final direction =
+        flick
+            ? v.sign
+            : delta.abs() > .245
+            ? delta.sign
+            : 0.0;
     settle(committed + direction.toInt(), velocity: v, tactile: true);
   }
 
@@ -962,9 +975,10 @@ class _OverviewState extends State<Overview>
     final bottom = MediaQuery.paddingOf(context).bottom;
     final dark = context.dark;
     if (!classic) faces.clear();
-    final monthRows = classic
-        ? const <Entry>[]
-        : stats.rows(Period.month.at(dayOffset(month)));
+    final monthRows =
+        classic
+            ? const <Entry>[]
+            : stats.rows(Period.month.at(dayOffset(month)));
     final due = classic ? const <Entry>[] : book.nextBills.reversed.take(3);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -972,9 +986,8 @@ class _OverviewState extends State<Overview>
           .copyWith(
             statusBarColor: Colors.transparent,
             systemNavigationBarColor: Colors.transparent,
-            systemNavigationBarIconBrightness: dark
-                ? Brightness.light
-                : Brightness.dark,
+            systemNavigationBarIconBrightness:
+                dark ? Brightness.light : Brightness.dark,
           ),
       child: Scaffold(
         resizeToAvoidBottomInset: false,
@@ -982,477 +995,517 @@ class _OverviewState extends State<Overview>
         body: Stack(
           children: [
             Positioned.fill(
-              child: classic
-                  ? _ClassicPages(this, tab, reduce)
-                  : TweenAnimationBuilder<double>(
-                      key: ValueKey(tab),
-                      duration: Duration(milliseconds: reduce ? 0 : 295),
-                      curve: Curves.easeOutQuart,
-                      tween: Tween(
-                        begin: previousPage == tab || reduce ? 1.0 : 0.0,
-                        end: 1.0,
-                      ),
-                      builder: (_, t, page) => Transform.translate(
-                        offset: Offset(
-                          (1 - t) * (tab - previousPage).sign * 22,
-                          0,
+              child:
+                  classic
+                      ? _ClassicPages(this, tab, reduce)
+                      : TweenAnimationBuilder<double>(
+                        key: ValueKey(tab),
+                        duration: Duration(milliseconds: reduce ? 0 : 295),
+                        curve: Curves.easeOutQuart,
+                        tween: Tween(
+                          begin: previousPage == tab || reduce ? 1.0 : 0.0,
+                          end: 1.0,
                         ),
-                        child: Opacity(opacity: .72 + .28 * t, child: page),
-                      ),
-                      child: LayoutBuilder(
-                        builder: (context, box) {
-                          if (tab != 0) {
-                            return SafeArea(
-                              bottom: false,
-                              child: switch (tab) {
-                                1 => calendarPage(),
-                                3 => reportPage(),
-                                _ => walletPage(),
-                              },
-                            );
-                          }
-                          final w = box.maxWidth,
-                              usable = box.maxHeight - top - bottom;
-                          final faceHeight = math
-                              .min(
-                                w * 0.664,
-                                (usable * .318).clamp(208.0, 274.0),
-                              )
-                              .clamp(194.0, 274.0);
-                          final header = usable < 710 ? 69.0 : 80.0;
-                          hero = top + header + faceHeight + 117;
-                          return Stack(
-                            children: [
-                              Positioned.fill(
-                                child: SingleChildScrollView(
-                                  key: const PageStorageKey('overview'),
-                                  controller: scroll,
-                                  physics: const ClampingScrollPhysics(),
-                                  child: Column(
-                                    children: [
-                                      SizedBox(
-                                        height: hero,
-                                        child: RepaintBoundary(
-                                          child: Stack(
-                                            clipBehavior: Clip.none,
-                                            children: [
-                                              Positioned.fill(
-                                                bottom: -36,
-                                                child: AnimatedBuilder(
-                                                  animation: Listenable.merge([
-                                                    position,
-                                                    detailDay,
-                                                  ]),
-                                                  builder: (context, _) =>
-                                                      RepaintBoundary(
-                                                        child: _Backdrop(
-                                                          scrubbing
-                                                              ? detailDay.value
-                                                                    .toDouble()
-                                                              : position.value,
-                                                          book,
-                                                          fade:
-                                                              scrubbing &&
-                                                              !reduce,
-                                                        ),
-                                                      ),
-                                                ),
-                                              ),
-                                              Positioned(
-                                                top: top + header,
-                                                left: 0,
-                                                right: 0,
-                                                height: faceHeight,
-                                                child: Semantics(
-                                                  button: true,
-                                                  label: '日票',
-                                                  onTap: inspect,
-                                                  onIncrease: () =>
-                                                      settle(day + 1),
-                                                  onDecrease: () =>
-                                                      settle(day - 1),
-                                                  child: GestureDetector(
-                                                    key: const Key('deck'),
-                                                    behavior:
-                                                        HitTestBehavior.opaque,
-                                                    onTap: inspect,
-                                                    dragStartBehavior:
-                                                        DragStartBehavior.down,
-                                                    onHorizontalDragStart: (
-                                                      _,
-                                                    ) => begin(),
-                                                    onHorizontalDragUpdate:
-                                                        (d) => drag(
-                                                          d.delta.dx,
-                                                          faceHeight * .69,
-                                                        ),
-                                                    onHorizontalDragCancel:
-                                                        () => settle(committed),
-                                                    onHorizontalDragEnd: (d) =>
-                                                        finish(
-                                                          d
-                                                              .velocity
-                                                              .pixelsPerSecond
-                                                              .dx,
-                                                          faceHeight * .69,
-                                                        ),
-                                                    child: AnimatedBuilder(
-                                                      animation: position,
-                                                      builder: (context, _) =>
-                                                          _Fan(
-                                                            cache: faces,
-                                                            scrubbing:
-                                                                scrubbing,
-                                                            position:
-                                                                position.value,
-                                                            origin: origin,
-                                                            book: book,
-                                                            hidden: hidden,
-                                                            reduce: reduce,
-                                                          ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              if (prefs['tag'] != false)
-                                                Positioned(
-                                                  top: top + header - 14,
-                                                  left: w < 350 ? 13 : 22,
-                                                  width: 66,
-                                                  height: 105,
-                                                  child: _Tag(
-                                                    key: tag,
-                                                    daily:
-                                                        prefs['tagDaily'] ==
-                                                        true,
-                                                    book: book,
-                                                    hidden: hidden,
-                                                    reduce: reduce,
-                                                    edit: budget,
-                                                    limit: book.budget,
-                                                    spent: stats.sum(
-                                                      Period.month.at(0),
-                                                      0,
-                                                    ),
-                                                  ),
-                                                ),
-                                              Positioned(
-                                                top: top,
-                                                left: 21,
-                                                right: 16,
-                                                height: header - 14,
-                                                child: ValueListenableBuilder(
-                                                  valueListenable: currentDay,
-                                                  builder: (context, _, _) =>
-                                                      RepaintBoundary(
-                                                        child: heading(),
-                                                      ),
-                                                ),
-                                              ),
-                                              Positioned(
-                                                bottom: 0,
-                                                left: 0,
-                                                right: 0,
-                                                height: 78,
-                                                child: ValueListenableBuilder(
-                                                  valueListenable: currentDay,
-                                                  builder: (context, _, _) =>
-                                                      ruler(w),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      Stack(
-                                        children: [
-                                          Positioned(
-                                            top: 0,
-                                            left: 0,
-                                            right: 0,
-                                            height: 36,
-                                            child: AnimatedBuilder(
-                                              animation: scroll,
-                                              builder: (context, _) =>
-                                                  ColoredBox(
-                                                    color:
-                                                        scroll.hasClients &&
-                                                            scroll.offset >=
-                                                                hero - top - 2
-                                                        ? context.sheet
-                                                        : Colors.transparent,
-                                                  ),
-                                            ),
-                                          ),
-                                          Container(
-                                            width: double.infinity,
-                                            decoration: BoxDecoration(
-                                              color: context.sheet,
-                                              borderRadius:
-                                                  const BorderRadius.vertical(
-                                                    top: Radius.circular(32),
-                                                  ),
-                                            ),
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
+                        builder:
+                            (_, t, page) => Transform.translate(
+                              offset: Offset(
+                                (1 - t) * (tab - previousPage).sign * 22,
+                                0,
+                              ),
+                              child: Opacity(
+                                opacity: .72 + .28 * t,
+                                child: page,
+                              ),
+                            ),
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            if (tab != 0) {
+                              return SafeArea(
+                                bottom: false,
+                                child: switch (tab) {
+                                  1 => calendarPage(),
+                                  3 => reportPage(),
+                                  _ => walletPage(),
+                                },
+                              );
+                            }
+                            final w = box.maxWidth,
+                                usable = box.maxHeight - top - bottom;
+                            final faceHeight = math
+                                .min(
+                                  w * 0.664,
+                                  (usable * .318).clamp(208.0, 274.0),
+                                )
+                                .clamp(194.0, 274.0);
+                            final header = usable < 710 ? 69.0 : 80.0;
+                            hero = top + header + faceHeight + 117;
+                            return Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: SingleChildScrollView(
+                                    key: const PageStorageKey('overview'),
+                                    controller: scroll,
+                                    physics: const ClampingScrollPhysics(),
+                                    child: Column(
+                                      children: [
+                                        SizedBox(
+                                          height: hero,
+                                          child: RepaintBoundary(
+                                            child: Stack(
+                                              clipBehavior: Clip.none,
                                               children: [
-                                                GestureDetector(
-                                                  behavior:
-                                                      HitTestBehavior.opaque,
-                                                  onTap: () => reveal(
-                                                    scroll.offset > hero * .6
-                                                        ? 0
-                                                        : hero - top,
-                                                  ),
-                                                  child: const SizedBox(
-                                                    height: 25,
-                                                    child: Center(
-                                                      child: _Grip(),
+                                                Positioned.fill(
+                                                  bottom: -36,
+                                                  child: AnimatedBuilder(
+                                                    animation: Listenable.merge(
+                                                      [position, detailDay],
                                                     ),
+                                                    builder:
+                                                        (
+                                                          context,
+                                                          _,
+                                                        ) => RepaintBoundary(
+                                                          child: _Backdrop(
+                                                            scrubbing
+                                                                ? detailDay
+                                                                    .value
+                                                                    .toDouble()
+                                                                : position
+                                                                    .value,
+                                                            book,
+                                                            fade:
+                                                                scrubbing &&
+                                                                !reduce,
+                                                          ),
+                                                        ),
                                                   ),
                                                 ),
-                                                summary(monthRows),
-                                                if (book.demo)
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsets.fromLTRB(
-                                                          19,
-                                                          7,
-                                                          19,
-                                                          0,
-                                                        ),
+                                                Positioned(
+                                                  top: top + header,
+                                                  left: 0,
+                                                  right: 0,
+                                                  height: faceHeight,
+                                                  child: Semantics(
+                                                    button: true,
+                                                    label: '日票',
+                                                    onTap: inspect,
+                                                    onIncrease:
+                                                        () => settle(day + 1),
+                                                    onDecrease:
+                                                        () => settle(day - 1),
                                                     child: GestureDetector(
-                                                      behavior: HitTestBehavior
-                                                          .opaque,
-                                                      onTap: switchBook,
-                                                      child: Row(
-                                                        children: [
-                                                          Icon(
-                                                            Icons
-                                                                .auto_stories_outlined,
-                                                            size: 16,
-                                                            color: context
-                                                                .secondary,
+                                                      key: const Key('deck'),
+                                                      behavior:
+                                                          HitTestBehavior
+                                                              .opaque,
+                                                      onTap: inspect,
+                                                      dragStartBehavior:
+                                                          DragStartBehavior
+                                                              .down,
+                                                      onHorizontalDragStart:
+                                                          (_) => begin(),
+                                                      onHorizontalDragUpdate:
+                                                          (d) => drag(
+                                                            d.delta.dx,
+                                                            faceHeight * .69,
                                                           ),
-                                                          const SizedBox(
-                                                            width: 7,
+                                                      onHorizontalDragCancel:
+                                                          () =>
+                                                              settle(committed),
+                                                      onHorizontalDragEnd:
+                                                          (d) => finish(
+                                                            d
+                                                                .velocity
+                                                                .pixelsPerSecond
+                                                                .dx,
+                                                            faceHeight * .69,
                                                           ),
-                                                          Text(
-                                                            '示例账本',
-                                                            style: type(
-                                                              13,
-                                                              color: context
-                                                                  .secondary,
+                                                      child: AnimatedBuilder(
+                                                        animation: position,
+                                                        builder:
+                                                            (
+                                                              context,
+                                                              _,
+                                                            ) => _Fan(
+                                                              cache: faces,
+                                                              scrubbing:
+                                                                  scrubbing,
+                                                              position:
+                                                                  position
+                                                                      .value,
+                                                              origin: origin,
+                                                              book: book,
+                                                              hidden: hidden,
+                                                              reduce: reduce,
                                                             ),
-                                                          ),
-                                                          const Spacer(),
-                                                          Text(
-                                                            '开始记账',
-                                                            style: type(
-                                                              13,
-                                                              weight: strong,
-                                                              color: context
-                                                                  .accent,
-                                                            ),
-                                                          ),
-                                                          Icon(
-                                                            Icons
-                                                                .chevron_right_rounded,
-                                                            color:
-                                                                context.accent,
-                                                            size: 17,
-                                                          ),
-                                                        ],
                                                       ),
                                                     ),
                                                   ),
-                                                if (prefs['summaryFirst'] ==
-                                                    true)
-                                                  indicators(),
-                                                if (book.draft != null)
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsets.fromLTRB(
-                                                          18,
-                                                          9,
-                                                          18,
-                                                          2,
-                                                        ),
-                                                    child: Row(
-                                                      children: [
-                                                        Expanded(
-                                                          child: _Button(
-                                                            '继续填写草稿',
-                                                            () => edit(
-                                                              resume: true,
-                                                            ),
-                                                            small: true,
-                                                            fill: true,
-                                                            icon: Icons
-                                                                .edit_note_rounded,
-                                                          ),
-                                                        ),
-                                                        ActionIcon(
-                                                          Icons.close_rounded,
-                                                          '丢弃草稿',
-                                                          () {
-                                                            if (book.draft
-                                                                case final draft?) {
-                                                              discardDraft(
-                                                                draft,
-                                                              );
-                                                            }
-                                                          },
-                                                          size: 18,
-                                                        ),
-                                                      ],
+                                                ),
+                                                if (prefs['tag'] != false)
+                                                  Positioned(
+                                                    top: top + header - 14,
+                                                    left: w < 350 ? 13 : 22,
+                                                    width: 66,
+                                                    height: 105,
+                                                    child: _Tag(
+                                                      key: tag,
+                                                      daily:
+                                                          prefs['tagDaily'] ==
+                                                          true,
+                                                      book: book,
+                                                      hidden: hidden,
+                                                      reduce: reduce,
+                                                      edit: budget,
+                                                      limit: book.budget,
+                                                      spent: stats.sum(
+                                                        Period.month.at(0),
+                                                        0,
+                                                      ),
                                                     ),
                                                   ),
-                                                const SizedBox(height: 10),
-                                                ValueListenableBuilder(
-                                                  valueListenable: detailDay,
-                                                  builder: (context, index, _) {
-                                                    final rows = book.on(index);
-                                                    return RepaintBoundary(
-                                                      child: Column(
-                                                        crossAxisAlignment:
-                                                            CrossAxisAlignment
-                                                                .stretch,
-                                                        children: [
-                                                          group(
-                                                            index.abs() < 2
-                                                                ? '${dayName(index)}流水'
-                                                                : dayName(
-                                                                    index,
-                                                                  ),
-                                                            '全部流水',
-                                                            () => browse(
-                                                              '全部流水',
-                                                              book.all,
+                                                Positioned(
+                                                  top: top,
+                                                  left: 21,
+                                                  right: 16,
+                                                  height: header - 14,
+                                                  child: ValueListenableBuilder(
+                                                    valueListenable: currentDay,
+                                                    builder:
+                                                        (context, _, _) =>
+                                                            RepaintBoundary(
+                                                              child: heading(),
                                                             ),
-                                                          ),
-                                                          if (rows.isEmpty)
-                                                            Center(
-                                                              child: TextButton.icon(
-                                                                onPressed: () =>
-                                                                    edit(),
-                                                                icon:
-                                                                    const Icon(
-                                                                      Icons.add,
-                                                                    ),
-                                                                label:
-                                                                    const Text(
-                                                                      '记一笔',
-                                                                    ),
-                                                              ),
-                                                            )
-                                                          else
-                                                            for (final item
-                                                                in rows)
-                                                              voucher(item),
-                                                        ],
-                                                      ),
-                                                    );
-                                                  },
-                                                ),
-                                                const SizedBox(height: 21),
-                                                if (prefs['summaryFirst'] !=
-                                                    true)
-                                                  indicators(),
-                                                group(
-                                                  '随手记',
-                                                  '管理',
-                                                  templatesPage,
-                                                ),
-                                                shortcuts(),
-                                                if (due.isNotEmpty) ...[
-                                                  const SizedBox(height: 18),
-                                                  group(
-                                                    '近期计划',
-                                                    '周期账单',
-                                                    plansPage,
-                                                  ),
-                                                  for (final e in due)
-                                                    row(e, () => detail(e)),
-                                                ],
-                                                const SizedBox(height: 18),
-                                                group('最近流水', '', null),
-                                                ValueListenableBuilder(
-                                                  valueListenable: detailDay,
-                                                  builder:
-                                                      (
-                                                        context,
-                                                        index,
-                                                        _,
-                                                      ) => Column(
-                                                        children: [
-                                                          for (final e
-                                                              in book.all
-                                                                  .where(
-                                                                    (e) =>
-                                                                        !e.planned &&
-                                                                        e.day !=
-                                                                            index,
-                                                                  )
-                                                                  .take(4))
-                                                            row(
-                                                              e,
-                                                              () => detail(e),
-                                                            ),
-                                                        ],
-                                                      ),
-                                                ),
-                                                const SizedBox(height: 24),
-                                                Center(
-                                                  child: Text(
-                                                    book.demo
-                                                        ? '示例账本   ·   2026 年 12 月 29 日'
-                                                        : '本机账本',
-                                                    style: type(
-                                                      12,
-                                                      color: context.secondary,
-                                                    ),
                                                   ),
                                                 ),
-                                                SizedBox(height: bottom + 106),
+                                                Positioned(
+                                                  bottom: 0,
+                                                  left: 0,
+                                                  right: 0,
+                                                  height: 78,
+                                                  child: ValueListenableBuilder(
+                                                    valueListenable: currentDay,
+                                                    builder:
+                                                        (context, _, _) =>
+                                                            ruler(w),
+                                                  ),
+                                                ),
                                               ],
                                             ),
                                           ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              // Mask the scrolling scale under the system clock. At rest
-                              // the background still extends behind the status icons.
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                top: 0,
-                                height: top,
-                                child: IgnorePointer(
-                                  child: AnimatedBuilder(
-                                    animation: scroll,
-                                    builder: (context, _) {
-                                      final y = scroll.hasClients
-                                          ? scroll.offset
-                                          : 0.0;
-                                      return ColoredBox(
-                                        color: context.sheet.withValues(
-                                          alpha: unit(y / 12),
                                         ),
-                                      );
-                                    },
+                                        Stack(
+                                          children: [
+                                            Positioned(
+                                              top: 0,
+                                              left: 0,
+                                              right: 0,
+                                              height: 36,
+                                              child: AnimatedBuilder(
+                                                animation: scroll,
+                                                builder:
+                                                    (context, _) => ColoredBox(
+                                                      color:
+                                                          scroll.hasClients &&
+                                                                  scroll.offset >=
+                                                                      hero -
+                                                                          top -
+                                                                          2
+                                                              ? context.sheet
+                                                              : Colors
+                                                                  .transparent,
+                                                    ),
+                                              ),
+                                            ),
+                                            Container(
+                                              width: double.infinity,
+                                              decoration: BoxDecoration(
+                                                color: context.sheet,
+                                                borderRadius:
+                                                    const BorderRadius.vertical(
+                                                      top: Radius.circular(32),
+                                                    ),
+                                              ),
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.stretch,
+                                                children: [
+                                                  GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTap:
+                                                        () => reveal(
+                                                          scroll.offset >
+                                                                  hero * .6
+                                                              ? 0
+                                                              : hero - top,
+                                                        ),
+                                                    child: const SizedBox(
+                                                      height: 25,
+                                                      child: Center(
+                                                        child: _Grip(),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  summary(monthRows),
+                                                  if (book.demo)
+                                                    Padding(
+                                                      padding:
+                                                          const EdgeInsets.fromLTRB(
+                                                            19,
+                                                            7,
+                                                            19,
+                                                            0,
+                                                          ),
+                                                      child: GestureDetector(
+                                                        behavior:
+                                                            HitTestBehavior
+                                                                .opaque,
+                                                        onTap: switchBook,
+                                                        child: Row(
+                                                          children: [
+                                                            Icon(
+                                                              Icons
+                                                                  .auto_stories_outlined,
+                                                              size: 16,
+                                                              color:
+                                                                  context
+                                                                      .secondary,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 7,
+                                                            ),
+                                                            Text(
+                                                              '示例账本',
+                                                              style: type(
+                                                                13,
+                                                                color:
+                                                                    context
+                                                                        .secondary,
+                                                              ),
+                                                            ),
+                                                            const Spacer(),
+                                                            Text(
+                                                              '开始记账',
+                                                              style: type(
+                                                                13,
+                                                                weight: strong,
+                                                                color:
+                                                                    context
+                                                                        .accent,
+                                                              ),
+                                                            ),
+                                                            Icon(
+                                                              Icons
+                                                                  .chevron_right_rounded,
+                                                              color:
+                                                                  context
+                                                                      .accent,
+                                                              size: 17,
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (prefs['summaryFirst'] ==
+                                                      true)
+                                                    indicators(),
+                                                  if (book.draft != null)
+                                                    Padding(
+                                                      padding:
+                                                          const EdgeInsets.fromLTRB(
+                                                            18,
+                                                            9,
+                                                            18,
+                                                            2,
+                                                          ),
+                                                      child: Row(
+                                                        children: [
+                                                          Expanded(
+                                                            child: _Button(
+                                                              '继续填写草稿',
+                                                              () => edit(
+                                                                resume: true,
+                                                              ),
+                                                              small: true,
+                                                              fill: true,
+                                                              icon:
+                                                                  Icons
+                                                                      .edit_note_rounded,
+                                                            ),
+                                                          ),
+                                                          ActionIcon(
+                                                            Icons.close_rounded,
+                                                            '丢弃草稿',
+                                                            () {
+                                                              if (book.draft
+                                                                  case final draft?) {
+                                                                discardDraft(
+                                                                  draft,
+                                                                );
+                                                              }
+                                                            },
+                                                            size: 18,
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  const SizedBox(height: 10),
+                                                  ValueListenableBuilder(
+                                                    valueListenable: detailDay,
+                                                    builder: (
+                                                      context,
+                                                      index,
+                                                      _,
+                                                    ) {
+                                                      final rows = book.on(
+                                                        index,
+                                                      );
+                                                      return RepaintBoundary(
+                                                        child: Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .stretch,
+                                                          children: [
+                                                            group(
+                                                              index.abs() < 2
+                                                                  ? '${dayName(index)}流水'
+                                                                  : dayName(
+                                                                    index,
+                                                                  ),
+                                                              '全部流水',
+                                                              () => browse(
+                                                                '全部流水',
+                                                                book.all,
+                                                              ),
+                                                            ),
+                                                            if (rows.isEmpty)
+                                                              Center(
+                                                                child: TextButton.icon(
+                                                                  onPressed:
+                                                                      () =>
+                                                                          edit(),
+                                                                  icon:
+                                                                      const Icon(
+                                                                        Icons
+                                                                            .add,
+                                                                      ),
+                                                                  label:
+                                                                      const Text(
+                                                                        '记一笔',
+                                                                      ),
+                                                                ),
+                                                              )
+                                                            else
+                                                              for (final item
+                                                                  in rows)
+                                                                voucher(item),
+                                                          ],
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                  const SizedBox(height: 21),
+                                                  if (prefs['summaryFirst'] !=
+                                                      true)
+                                                    indicators(),
+                                                  group(
+                                                    '随手记',
+                                                    '管理',
+                                                    templatesPage,
+                                                  ),
+                                                  shortcuts(),
+                                                  if (due.isNotEmpty) ...[
+                                                    const SizedBox(height: 18),
+                                                    group(
+                                                      '近期计划',
+                                                      '周期账单',
+                                                      plansPage,
+                                                    ),
+                                                    for (final e in due)
+                                                      row(e, () => detail(e)),
+                                                  ],
+                                                  const SizedBox(height: 18),
+                                                  group('最近流水', '', null),
+                                                  ValueListenableBuilder(
+                                                    valueListenable: detailDay,
+                                                    builder:
+                                                        (
+                                                          context,
+                                                          index,
+                                                          _,
+                                                        ) => Column(
+                                                          children: [
+                                                            for (final e in book
+                                                                .all
+                                                                .where(
+                                                                  (e) =>
+                                                                      !e.planned &&
+                                                                      e.day !=
+                                                                          index,
+                                                                )
+                                                                .take(4))
+                                                              row(
+                                                                e,
+                                                                () => detail(e),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                  ),
+                                                  const SizedBox(height: 24),
+                                                  Center(
+                                                    child: Text(
+                                                      book.demo
+                                                          ? '示例账本   ·   2026 年 12 月 29 日'
+                                                          : '本机账本',
+                                                      style: type(
+                                                        12,
+                                                        color:
+                                                            context.secondary,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  SizedBox(
+                                                    height: bottom + 106,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          );
-                        },
+                                // Mask the scrolling scale under the system clock. At rest
+                                // the background still extends behind the status icons.
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  height: top,
+                                  child: IgnorePointer(
+                                    child: AnimatedBuilder(
+                                      animation: scroll,
+                                      builder: (context, _) {
+                                        final y =
+                                            scroll.hasClients
+                                                ? scroll.offset
+                                                : 0.0;
+                                        return ColoredBox(
+                                          color: context.sheet.withValues(
+                                            alpha: unit(y / 12),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
-                    ),
             ),
             if (diskIssue && widget.writeStatus == null)
               Positioned(
@@ -1500,35 +1553,39 @@ class _OverviewState extends State<Overview>
               child: RepaintBoundary(
                 child: ValueListenableBuilder<bool?>(
                   valueListenable: powerSave,
-                  builder: (context, saving, _) => _Dock(
-                    style: dockStyle,
-                    centered: classic && !_referenceSurface,
-                    labels: dockLabels,
-                    onSearch: searchPage,
-                    voice: classic && !_referenceSurface && holdVoice
-                        ? this
-                        : null,
-                    onHold: classic && !_referenceSurface
-                        ? _classicHandPanel
-                        : favorite,
-                    index: tab,
-                    reduce: reduce || saving != false,
-                    tick: tick,
-                    press: press,
-                    choose: (i) {
-                      if (i == 2) {
-                        edit(
-                          date: tab == 1
-                              ? calendar.day
-                              : tab == 0
-                              ? day
-                              : 0,
-                        );
-                      } else {
-                        navigate(i, fromDock: true);
-                      }
-                    },
-                  ),
+                  builder:
+                      (context, saving, _) => _Dock(
+                        style: dockStyle,
+                        centered: classic && !_referenceSurface,
+                        labels: dockLabels,
+                        onSearch: searchPage,
+                        voice:
+                            classic && !_referenceSurface && holdVoice
+                                ? this
+                                : null,
+                        onHold:
+                            classic && !_referenceSurface
+                                ? _classicHandPanel
+                                : favorite,
+                        index: tab,
+                        reduce: reduce || saving != false,
+                        tick: tick,
+                        press: press,
+                        choose: (i) {
+                          if (i == 2) {
+                            edit(
+                              date:
+                                  tab == 1
+                                      ? calendar.day
+                                      : tab == 0
+                                      ? day
+                                      : 0,
+                            );
+                          } else {
+                            navigate(i, fromDock: true);
+                          }
+                        },
+                      ),
                 ),
               ),
             ),
@@ -1646,17 +1703,17 @@ class _OverviewState extends State<Overview>
         return IgnorePointer(
           ignoring: onToday,
           child: AnimatedSwitcher(
-            duration: reduce
-                ? Duration.zero
-                : const Duration(milliseconds: 155),
+            duration:
+                reduce ? Duration.zero : const Duration(milliseconds: 155),
             switchInCurve: Curves.easeOutCubic,
-            transitionBuilder: (child, t) => FadeTransition(
-              opacity: t,
-              child: ScaleTransition(
-                scale: Tween(begin: .90, end: 1.0).animate(t),
-                child: child,
-              ),
-            ),
+            transitionBuilder:
+                (child, t) => FadeTransition(
+                  opacity: t,
+                  child: ScaleTransition(
+                    scale: Tween(begin: .90, end: 1.0).animate(t),
+                    child: child,
+                  ),
+                ),
             child: onToday ? const SizedBox.square(dimension: 48) : action,
           ),
         );
@@ -1718,30 +1775,32 @@ class _OverviewState extends State<Overview>
         onHorizontalDragStart: (_) => begin(ruler: true),
         onHorizontalDragCancel: () => settle(committed),
         onHorizontalDragUpdate: (d) => drag(d.delta.dx, gap, ruler: true),
-        onHorizontalDragEnd: (d) =>
-            finish(d.velocity.pixelsPerSecond.dx, gap, ruler: true),
-        child: classic
-            ? Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: -7,
-                    height: 84,
-                    child: scale,
-                  ),
-                ],
-              )
-            : scale,
+        onHorizontalDragEnd:
+            (d) => finish(d.velocity.pixelsPerSecond.dx, gap, ruler: true),
+        child:
+            classic
+                ? Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: -7,
+                      height: 84,
+                      child: scale,
+                    ),
+                  ],
+                )
+                : scale,
       ),
     );
   }
 
   Widget summary(Entries rows) {
-    final label = month.year == today.year
-        ? '${month.month}月'
-        : '${month.year % 100}/${two(month.month)}';
+    final label =
+        month.year == today.year
+            ? '${month.month}月'
+            : '${month.year % 100}/${two(month.month)}';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 21),
       child: Row(
@@ -1875,16 +1934,17 @@ class _OverviewState extends State<Overview>
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             Flexible(
-              child: stack
-                  ? Text(
-                      context.uiLabel(more),
-                      style: type(13, color: context.secondary),
-                    )
-                  : fitText(
-                      context.uiLabel(more),
-                      type(13, color: context.secondary),
-                      alignment: Alignment.centerRight,
-                    ),
+              child:
+                  stack
+                      ? Text(
+                        context.uiLabel(more),
+                        style: type(13, color: context.secondary),
+                      )
+                      : fitText(
+                        context.uiLabel(more),
+                        type(13, color: context.secondary),
+                        alignment: Alignment.centerRight,
+                      ),
             ),
             Icon(Icons.chevron_right, size: 17, color: context.secondary),
           ],
@@ -1893,29 +1953,30 @@ class _OverviewState extends State<Overview>
     );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 21),
-      child: stack
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [heading, link],
-            )
-          : SizedBox(
-              height: 48,
-              child: Row(
-                children: [
-                  Expanded(flex: 2, child: heading),
-                  if (tap != null) ...[
-                    const SizedBox(width: 6),
-                    Flexible(
-                      flex: 5,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: link,
+      child:
+          stack
+              ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [heading, link],
+              )
+              : SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    Expanded(flex: 2, child: heading),
+                    if (tap != null) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        flex: 5,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: link,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
     );
   }
 
@@ -1933,51 +1994,52 @@ class _OverviewState extends State<Overview>
       tick: tick,
     ),
   );
-  Widget row(Entry item, VoidCallback open) => classic
-      ? Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _Voucher(
-            item: item,
-            page: tab == 1 ? 1 : 5,
-            owner: book,
-            hide: hidden,
-            reduce: reduce,
-            open: () async => open(),
-            tick: tick,
-          ),
-        )
-      : Material(
-          type: MaterialType.transparency,
-          child: ListTile(
-            onTap: open,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 21),
-            leading: _EntryIcon(book, item, medallion: true, size: 39),
-            title: Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: type(15, weight: semibold),
+  Widget row(Entry item, VoidCallback open) =>
+      classic
+          ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _Voucher(
+              item: item,
+              page: tab == 1 ? 1 : 5,
+              owner: book,
+              hide: hidden,
+              reduce: reduce,
+              open: () async => open(),
+              tick: tick,
             ),
-            subtitle: Text(
-              '${shortDate(dateAt(item.day))}  ·  ${item.time}',
-              style: type(12, color: context.secondary),
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width * .36,
+          )
+          : Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              onTap: open,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 21),
+              leading: _EntryIcon(book, item, medallion: true, size: 39),
+              title: Text(
+                item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(15, weight: semibold),
               ),
-              child: fitText(
-                item.amount(hidden),
-                type(
-                  16,
-                  color: item.income ? context.positive : context.text,
-                  weight: semibold,
+              subtitle: Text(
+                '${shortDate(dateAt(item.day))}  ·  ${item.time}',
+                style: type(12, color: context.secondary),
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .36,
+                ),
+                child: fitText(
+                  item.amount(hidden),
+                  type(
+                    16,
+                    color: item.income ? context.positive : context.text,
+                    weight: semibold,
+                  ),
                 ),
               ),
             ),
-          ),
-        );
+          );
 }
 
 class _Grip extends StatelessWidget {

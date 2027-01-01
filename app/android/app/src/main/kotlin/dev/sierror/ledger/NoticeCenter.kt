@@ -66,6 +66,38 @@ internal object NoticeCenter {
     }
     fun intent(c: Context, action: String) = PendingIntent.getBroadcast(c,4059,
         Intent(c,BillAlarmReceiver::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    fun targets(c: Context): Set<String> {
+        val saved=prefs(c)
+        val json=saved.getString("_rules",null) ?: return saved.getStringSet("_early",null).orEmpty()
+        val rules=org.json.JSONArray(json)
+        val now=Calendar.getInstance()
+        val today=java.time.LocalDate.of(now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH))
+        val result=mutableSetOf<String>()
+        for(i in 0 until rules.length()) {
+            val r=rules.getJSONObject(i)
+            val anchor=r.getInt("anchor")
+            val bits=java.util.BitSet.valueOf(android.util.Base64.decode(r.getString("bits"),android.util.Base64.NO_WRAP))
+            val first=maxOf(0,(today.toEpochDay()-anchor-2).toInt())
+            val n=bits.nextSetBit(first)
+            if(n<0) continue
+            // Only the next occurrence is needed. Each alarm wake replenishes it.
+            var index=n
+            while(index>=0) {
+                val day=java.time.LocalDate.ofEpochDay(anchor.toLong()+index)
+                val time=r.getString("time").split(":")
+                val cal=Calendar.getInstance().apply {
+                    clear();set(day.year,day.monthValue-1,day.dayOfMonth,time[0].toInt(),time[1].toInt(),0)
+                }
+                val at=cal.timeInMillis
+                if(at>=System.currentTimeMillis()-60000L) {
+                    result.add("$at|"+r.getString("id")+"@"+day.toString())
+                    break
+                }
+                index=bits.nextSetBit(index+1)
+            }
+        }
+        return result
+    }
     fun early(c: Context, fire: Boolean = false): Boolean {
         val p = prefs(c)
         val op = intent(c,EARLY)
@@ -73,7 +105,7 @@ internal object NoticeCenter {
         val lead = p.getInt("ahead",0)*60000L
         val now = System.currentTimeMillis()
         var next = Long.MAX_VALUE
-        val targets = p.getStringSet("_early",null).orEmpty()
+        val targets = targets(c)
         val delivered = p.getStringSet("_done",null).orEmpty().intersect(targets).toMutableSet()
         val muted = p.getStringSet("_muted",null).orEmpty().intersect(targets).toMutableSet()
         if (lead > 0 && on(c,"pending") && BillAlarms.allowed(c)) for (item in targets) {
