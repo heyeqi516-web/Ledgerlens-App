@@ -2114,7 +2114,6 @@ extension _BillEditing on _OverviewState {
     Repeat cycle = Repeat.monthly,
   }) async {
     final existing = original != null;
-    String? selectedMark;
     String title = original?.title ?? service;
     final aliasBreak = title.indexOf(' · ');
     String alias = aliasBreak < 0 ? '' : title.substring(aliasBreak + 3);
@@ -2370,17 +2369,10 @@ extension _BillEditing on _OverviewState {
                   book.setTitleMark(p.title, pendingMark);
                 }
                 change(() {
-                  final prior = book.titleMarks[p.title];
-                  if (selectedMark != null) book.setTitleMark(p.title, selectedMark!);
-                  try {
-                    if (existing) {
-                      book.replace(original, p);
-                    } else {
-                      book.add(p);
-                    }
-                  } catch (_) {
-                    if (selectedMark != null) book.setTitleMark(p.title, prior ?? '');
-                    rethrow;
+                  if (existing) {
+                    book.replace(original, p);
+                  } else {
+                    book.add(p);
                   }
                   if (enable) {
                     book.options['postDue'] = true;
@@ -2794,14 +2786,14 @@ extension _BillEditing on _OverviewState {
                       ),
                     _BillLine(
                       '订阅图标',
-                      selectedMark == null ? '选择图标' : '已选择 · 点击更换',
-                      icon: selectedMark == null
+                      art == null || art.isEmpty ? '选择图标' : '已选择 · 点击更换',
+                      icon: art == null || art.isEmpty
                           ? titleMark(book, original?.title ?? title, 24)
-                          : Image.memory(base64Decode(selectedMark!), width: 24, height: 24),
+                          : Image.memory(base64Decode(art), width: 24, height: 24),
                       tap: () async {
                         final mark = await getMark(query: title.trim());
                         if (ctx.mounted && mark != null && mark.isNotEmpty) {
-                          update(() => selectedMark = mark);
+                          update(() => draftMark = mark);
                         }
                       },
                     ),
