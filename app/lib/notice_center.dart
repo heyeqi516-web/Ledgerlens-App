@@ -251,6 +251,14 @@ class _NoticeToolsState extends State<_NoticeTools>
     final auto = data['autoStart'] == true;
     final granted = schedule['granted'] == true;
     final supported = data['supported'] == true;
+    final paymentStatus = host.payments.rows.isNotEmpty
+        ? '${context.uiLabel('待确认')} ${host.payments.rows.length}'
+        : host.book.options['payment.auto'] == true
+        ? '自动'
+        : host.book.options['payment.wx'] == true ||
+              host.book.options['payment.ali'] == true
+        ? '待确认'
+        : '关闭';
     String status(String key, String yes, String no) =>
         data[key] == null
             ? '未知'
@@ -423,6 +431,15 @@ class _NoticeToolsState extends State<_NoticeTools>
               720,
               1440,
             ], ' 分钟'),
+            row(
+              '支付通知记账',
+              LucideIcons.bell_ring,
+              () async {
+                await host.paymentPage();
+                if (mounted) await load();
+              },
+              value: paymentStatus,
+            ),
             for (final item in [
               ('自动记账通知', Icons.receipt_long_outlined),
               ('安卓通知岛', Icons.bolt_rounded),
