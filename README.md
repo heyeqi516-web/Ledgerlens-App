@@ -14,40 +14,9 @@
 
 设置里的「消息通知」集中管理到期提醒和支付通知：可设提前时间、自动记账成功/失败通知与合并方式、通知岛/超级岛样式和免打扰时间，也能检查通知权限、精确闹钟、振动、电池限制并重新安排全部提醒。
 
-## 上游说明
+## 从上游继承的功能
 
-以下徽章和下载链接属于上游原版 Ledger，只用于了解或安装原版；Ledgerlens 的安装包和更新不在上游发布页。
-
-<p align="center">
-  <img src="docs/images/ledger.svg" width="76" alt="">
-</p>
-
-<h1 align="center">Ledger</h1>
-
-<p align="center">一款离线可用的 Android 记账本。每天一张小票，翻着看账。</p>
-
-<p align="center">
-  <a href="https://github.com/Sierror0908/Ledger/releases/latest"><img src="docs/images/version.svg" alt="下载 v1.1.2"></a>
-  <img src="docs/images/android.svg" alt="Android 7.0 及以上">
-  <a href="docs/build.md"><img src="docs/images/flutter.svg" alt="Flutter"></a>
-  <a href="LICENSE"><img src="docs/images/license.svg" alt="AGPL-3.0-only"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/Sierror0908/Ledger/releases/download/v1.1.2/Ledger-1.1.2.apk"><strong>下载 APK · ARM64</strong></a>　·　<a href="https://sierror.lanzout.com/b0j25q14d">国内镜像</a>（5n00）　·　<a href="CHANGELOG.md">更新记录</a>　·　<a href="PRIVACY.md">隐私说明</a>　·　<a href="docs/build.md">参与开发</a>
-</p>
-
-<p align="center">
-  <a href="docs/images/overview.png"><img src="docs/images/overview.png" width="31%" alt="概览 · 京东等 8 笔收支和日期尺"></a>
-  <a href="docs/images/report.png"><img src="docs/images/report.png" width="31%" alt="月报 · 累计支出、同期对比和预算线"></a>
-  <a href="docs/images/wallet.png"><img src="docs/images/wallet.png" width="31%" alt="钱包 · 银行卡和支付账户"></a>
-</p>
-
-<p align="center">Ledger 1.1 · 示例账本 · 已加载品牌图标 · 点图查看原图</p>
-
-## 1.1 新增了什么
-
-从 1.1.2 起，发现新版就能在应用内下载。旧版用户可先从上方下载 APK，直接覆盖安装，保留原有账本。镜像可能稍晚同步，请核对版本号。
+Ledgerlens 保留上游 Ledger 1.1 的主要功能。下面介绍的是本应用已有的功能，不是另附一份下载。官方 Ledger 的下载与国内镜像仅属于上游原版，不是 Ledgerlens 的安装包。
 
 - **说一句**　首次按提示安装语音识别包，再按住「＋」说「地铁三块，咖啡十二块五」。松手后核对草稿，说错了可以改，也可以上滑取消。
 - **选几张图**　从相册分享账单或付款截图，一次最多 12 张。缺时间、疑似重复的流水会标出来，勾选后再记入。
