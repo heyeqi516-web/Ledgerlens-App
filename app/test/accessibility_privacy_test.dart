@@ -345,7 +345,16 @@ void main() {
       for (final config in native.reminders) {
         expect(
           config.keys,
-          unorderedEquals(['operation', 'enabled', 'minute', 'anchor', 'days']),
+          unorderedEquals([
+            'operation',
+            'enabled',
+            'minute',
+            'anchor',
+            'days',
+            'early',
+            'creditKeys',
+            'targets',
+          ]),
         );
         expect(
           config['anchor'],

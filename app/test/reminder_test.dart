@@ -219,7 +219,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(device, null));
       await boot(t, size: const Size(360, 740));
       await tap(t, Icons.tune_rounded);
-      await tap(t, '账单提醒');
+      await tap(t, '消息通知');
       expect(operations, isNot(contains('request')));
       expect(find.text('09:00'), findsOneWidget);
       expect(find.text('提前 1 天'), findsOneWidget);
@@ -243,7 +243,7 @@ void main() {
         'request',
         'test',
       ]);
-      expect(find.text('测试通知已发出'), findsOneWidget);
+      expect(find.text('测试通知已安排，约 3 秒后显示'), findsOneWidget);
       expect(
         configurations.every((v) => v['enabled'] == false && v['days'] == ''),
         isTrue,
@@ -278,7 +278,7 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(device, null));
       await boot(t, size: const Size(320, 674), night: true, scale: 1.42);
       await tap(t, Icons.tune_rounded);
-      await tap(t, '账单提醒');
+      await tap(t, '消息通知');
       Future<void> act(String id) async {
         final target = Key('reminder-$id');
         await t.ensureVisible(find.byKey(target));
@@ -291,7 +291,10 @@ void main() {
       await act('refresh');
       await act('test');
       await act('access');
-      expect(operations.where((e) => e != 'sync'), ['request', 'permissions']);
+      expect(operations.where((e) => e != 'sync' && e != 'options'), [
+        'request',
+        'permissions',
+      ]);
       expect(t.takeException(), isNull);
     },
   );
@@ -347,7 +350,7 @@ void main() {
         final op = args['operation'] as String;
         if (op == 'sync') {
           configs.add(args);
-        } else {
+        } else if (op != 'options') {
           events.add(op);
         }
         return {'granted': true, 'sent': op == 'test'};
@@ -409,7 +412,7 @@ void main() {
         if (call.method != 'reminders') return null;
         final op = call.arguments['operation'] as String;
         if (op == 'request') attempts++;
-        if (op != 'sync') events.add(op);
+        if (op != 'sync' && op != 'options') events.add(op);
         return {
           'granted': granted,
           'requestable': !granted && attempts < 2,
@@ -477,7 +480,16 @@ void main() {
       expect(find.text('周期账单'), findsWidgets);
       expect(
         configs.last.keys,
-        unorderedEquals(['operation', 'enabled', 'minute', 'anchor', 'days']),
+        unorderedEquals([
+          'operation',
+          'enabled',
+          'minute',
+          'anchor',
+          'days',
+          'early',
+          'creditKeys',
+          'targets',
+        ]),
       );
       expect(configs.last['enabled'], isTrue);
       expect(configs.last['minute'], 432);

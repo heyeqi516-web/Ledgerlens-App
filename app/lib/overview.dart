@@ -584,6 +584,8 @@ class _OverviewState extends State<Overview>
         prefs.isEmpty;
     if (widget.library != null) {
       unawaited(readLockDelay());
+    }
+    if (widget.library != null || prefs.containsKey('releaseRepo')) {
       if (prefs['releaseRepo'] != projectRepo) {
         _resetReleaseState();
         prefs['releaseRepo'] = projectRepo;

@@ -50,9 +50,10 @@ void main() {
   testWidgets('home opens subscriptions with totals above forecast', (t) async {
     await boot(t, classic: true, size: const Size(360, 725));
     await hit(t, find.text('管理').last);
-    expect(find.text('每月固定支出'), findsOneWidget);
+    expect(find.text('月均固定支出 · 18 项'), findsOneWidget);
     expect(by('bill-auto'), findsOneWidget);
-    expect(find.textContaining('18 个在扣'), findsOneWidget);
+    expect(find.text('待扣'), findsOneWidget);
+    expect(find.text('18 个'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
   testWidgets(

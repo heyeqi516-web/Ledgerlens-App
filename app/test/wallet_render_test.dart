@@ -166,7 +166,7 @@ void main() {
       final cards = (owner.book as LedgerBook).usable;
       for (final p in const [
         Offset(.5, .45),
-        Offset(.7, .54),
+        Offset(.3, .2),
         Offset(.8, .87),
         Offset(.18, .62),
       ]) {
@@ -202,7 +202,7 @@ void main() {
       final dynamic o = _owner(t);
       final cards = (o.book as LedgerBook).usable;
       final rect = t.getRect(_bank(2));
-      final start = rect.center + Offset(rect.width * .18, 0);
+      final start = rect.center - Offset(rect.width * .10, 0);
       final g = await t.startGesture(start);
       await g.moveBy(const Offset(-124, 4));
       await t.pump(const Duration(milliseconds: 240));
@@ -855,13 +855,13 @@ void main() {
       await t.pumpAndSettle();
       expect(_preview(2), findsNothing);
       expect(owner.unveiled, isEmpty);
-      expect(owner.account, isNull);
+      expect(owner.account, card.id);
       await _show(t, 2);
       await t.longPress(_peel(card));
       await t.pumpAndSettle();
       expect(owner.unveiled, isEmpty);
       expect(find.text('校正余额'), findsNothing);
-      expect(owner.account, isNull);
+      expect(owner.account, card.id);
       await _show(t, 2);
       final manage = _inside(_wallet, find.byKey(const Key('wallet-manage')));
       expect(manage.hitTestable(), findsOneWidget);

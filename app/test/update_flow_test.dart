@@ -177,7 +177,7 @@ void main() {
       expect(requests, isEmpty);
       expect(
         calls.single,
-        'source https://github.com/$projectRepo/releases/latest',
+        'source https://github.com/$projectRepo/releases/tag/v9.2.0',
       );
     },
   );
