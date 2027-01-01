@@ -279,11 +279,6 @@ extension _ClassicSettings on _OverviewState {
           key: const Key('search-hold-action'),
           value: favorite.isEmpty ? '未设置' : _pressLabel(favorite),
         ),
-        _ServiceRow(
-          'Ledgerlens 自动更新',
-          () => device.invokeMethod<void>('updateSettings'),
-          icon: LucideIcons.repeat,
-        ),
       ], title: '快捷记账'),
       _Section.preferences([
         Padding(

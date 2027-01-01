@@ -50,9 +50,6 @@ class _NetworkDraft {
     final wasAuto =
         host.online.enabled(Online.updates) && prefs['updatesAuto'] == true;
     if (checkUpdates != wasAuto) {
-      if (checkUpdates && !repositoryName(prefs['releaseRepo'] ?? '')) {
-        prefs['releaseRepo'] = projectRepo;
-      }
       host.online.setAllowed(Online.updates, checkUpdates);
       prefs['updatesAuto'] = checkUpdates;
     }
@@ -113,7 +110,6 @@ extension _NetworkSetup on _OverviewState {
       (value) => draft.permissions[id] = value,
       detail: detail,
     );
-    final repo = prefs['releaseRepo'];
     return [
       if (showShortcut)
         Padding(
@@ -165,9 +161,6 @@ extension _NetworkSetup on _OverviewState {
           LucideIcons.download,
           draft.checkUpdates,
           (value) => draft.checkUpdates = value,
-          detail: repo is String && repositoryName(repo) && repo != projectRepo
-              ? repo
-              : '',
         ),
         service(Online.fiat, LucideIcons.arrow_right_left),
         option(

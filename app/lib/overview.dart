@@ -87,16 +87,19 @@ class _OverviewState extends State<Overview>
       }
       return;
     }
-    if (next == null || (!next.startsWith('bill:') && !RegExp(r'^(view|edit|undo):').hasMatch(next) && !const {
-      'review',
-      'ledger',
-      'home',
-      'add',
-      'plans',
-      'report',
-      'budget',
-      'receiptImage',
-    }.contains(next))) {
+    if (next == null ||
+        (!next.startsWith('bill:') &&
+            !RegExp(r'^(view|edit|undo):').hasMatch(next) &&
+            !const {
+              'review',
+              'ledger',
+              'home',
+              'add',
+              'plans',
+              'report',
+              'budget',
+              'receiptImage',
+            }.contains(next))) {
       return;
     }
     // Only discard read-only navigation. An unnamed form, confirmation or
@@ -152,7 +155,9 @@ class _OverviewState extends State<Overview>
       final split = key.lastIndexOf('@');
       final plan = split > 0 ? book.plans[key.substring(0, split)] : null;
       final due = split > 0 ? parseDate(key.substring(split + 1)) : null;
-      final row = plan == null || due == null ? null : book.occurrences(plan, due, due).firstOrNull;
+      final row = plan == null || due == null
+          ? null
+          : book.occurrences(plan, due, due).firstOrNull;
       if (row == null || row.occurrenceKey != key) {
         await plansPage();
       } else {
@@ -577,11 +582,12 @@ class _OverviewState extends State<Overview>
         brandStore != null &&
         book.demo &&
         prefs.isEmpty;
-    // A deliberately cleared repository stays empty. A default repository
-    // does not grant network or automatic update permission.
     if (widget.library != null) {
       unawaited(readLockDelay());
-      prefs.putIfAbsent('releaseRepo', () => projectRepo);
+      if (prefs['releaseRepo'] != projectRepo) {
+        _resetReleaseState();
+        prefs['releaseRepo'] = projectRepo;
+      }
     }
     brandStore?.includeShops(book);
     WidgetsBinding.instance.addObserver(this);
@@ -632,7 +638,6 @@ class _OverviewState extends State<Overview>
         syncPlatform();
         unawaited(refreshPayments());
         unawaited(externalAction(offerSetup: offerSetup));
-        unawaited(device.invokeMethod<void>('autoUpdate').catchError((Object _) {}));
         unawaited(brandStore?.start());
         final lib = widget.library;
         if (lib != null && lib.vault != null) {

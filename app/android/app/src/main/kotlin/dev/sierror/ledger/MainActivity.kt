@@ -178,8 +178,6 @@ class MainActivity : FlutterActivity() {
         PaymentBuffer.changed = { channel.invokeMethod("paymentAvailable",null) }
         channel.setMethodCallHandler { call, reply ->
             when (call.method) {
-                "autoUpdate" -> { PrivateUpdates.check(this, false); reply.success(null) }
-                "updateSettings" -> { PrivateUpdates.settings(this); reply.success(null) }
                 "postedNotice" -> { BillAlarms.posted(this, call.arguments as Map<*, *>); reply.success(null) }
                 "updateDownload" -> updater.start(call.arguments, reply, install = false)
                 "updateInstall" -> updater.start(call.arguments, reply, install = true)
@@ -351,8 +349,7 @@ class MainActivity : FlutterActivity() {
                 "source" -> {
                     try {
                         val url = Uri.parse(call.arguments as String)
-                        require(url.toString() == UpdateAsset.browserMirror ||
-                            url.scheme == "https" && url.userInfo == null && url.host in setOf(
+                        require(url.scheme == "https" && url.userInfo == null && url.host in setOf(
                             "github.com", "www.exchangerate-api.com", "www.coingecko.com", "open-meteo.com", "creativecommons.org", "www.geonames.org"
                         ))
                         startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))

@@ -13,6 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** Keys are bound to the configured endpoint. Nothing here is exported with a book. */
 internal class Credentials(context: Context) {
     private val saved = context.getSharedPreferences("ledger_tokens", Context.MODE_PRIVATE)
+    init { saved.edit().remove("privateUpdates").apply() }
     private val alias = "dev.sierror.ledger.services.1"
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -28,7 +29,7 @@ internal class Credentials(context: Context) {
     }
     private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
     fun access(scope: String, operation: String, value: String?): Any? {
-        require(scope == "privateUpdates" || scope == "coingecko" || (scope.startsWith("chat:https://") && scope.length <= 400))
+        require(scope == "coingecko" || (scope.startsWith("chat:https://") && scope.length <= 400))
         if (operation == "exists") return saved.contains(scope)
         if (operation == "remove") return saved.edit().remove(scope).commit()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

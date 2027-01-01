@@ -1,4 +1,4 @@
-# 构建 Ledger
+# 构建 Ledgerlens
 
 使用 Flutter 3.50.4、JDK 17、Android SDK 36、NDK 28.2.13676358 和 Python 3.12。首次构建需联网下载依赖。先配置好 Flutter 的 Android 工具链。
 
@@ -17,7 +17,7 @@ python -B tools/test_ledger_phone.py
 
 首次构建后可运行上面的 Android Release Lint。若依赖尚未缓存，去掉 `-Offline`。Windows 上脚本只对 Flutter 生成的 SDK 路径转义盘符冒号，不屏蔽检查项。
 
-本地构建使用测试签名和应用 ID `dev.sierror.ledger`。签名发行版使用 `dev.sierror.ledger.stable`。标准构建产物为 `app/build/app/outputs/flutter-apk/app-release.apk`。
+正式应用 ID 为 `com.ledgerlens.app`。不带构建标记时使用测试签名；`LEDGER_PUBLISH=true` 使用正式发布密钥，仍保持同一应用 ID。`LEDGER_G=true` 和 `LEDGER_PROBE=true` 分别追加 `.g`、`.probe` 后缀，供并存的演播室与检测版本使用。标准构建产物为 `app/build/app/outputs/flutter-apk/app-release.apk`，CI 上传的 `Ledgerlens-build` 只是临时调试签名包。
 
 ## 旧账兼容
 
@@ -63,11 +63,22 @@ Android 运行库使用 Google Maven 的 LiteRT-LM 0.20.1。文本模型不参�
 
 ## 自行签名
 
-用自己的密钥库设置 `LEDGER_KEYSTORE`（绝对路径）、`LEDGER_STORE_PASSWORD`、`LEDGER_KEY_ALIAS`、`LEDGER_KEY_PASSWORD`，再运行下列命令。长期发布的分支请更换应用 ID 和 `app/lib/connections.dart` 中的仓库地址，并同步电脑助手的源码链接。
+用自己的密钥库设置 `LEDGER_KEYSTORE`（绝对路径）、`LEDGER_STORE_PASSWORD`、`LEDGER_KEY_ALIAS`、`LEDGER_KEY_PASSWORD`，再运行下列命令。Ledgerlens 的发布仓库是 `app/lib/release_info.dart` 中的 `projectReleaseRepo`；若更换仓库或应用 ID，需要同步原生安装校验、`app/lib/connections.dart`、电脑助手源码链接和隐私说明。
 
 ```powershell
 pwsh -NoProfile -File app/mobile.ps1 publish -Architecture android-arm64
-python -B tools/prepare_source.py app/build/Ledger-1.1.2-android-arm64-signed.apk Ledger-1.1.2-source.zip
+python -B tools/prepare_source.py app/build/Ledger-1.1.3-android-arm64-signed.apk Ledgerlens-1.1.3-source.zip
 ```
 
 `publish` 仅在本地签名。源码包从当前 Git 提交生成，构建前先提交并核对工作树。[GitHub Actions](../.github/workflows/ci.yml) 在推送、拉取请求和手动运行时验证测试与 ARM64 构建，不持有正式密钥，也不会自动发布。联网测试和需要本地图片样本的测试默认跳过。
+
+## 发布 Ledgerlens 更新
+
+公开仓库为 [heyeqi516-web/Ledgerlens-App](https://github.com/heyeqi516-web/Ledgerlens-App)。每个正式版本都要同时提高 `app/pubspec.yaml` 的语义版本号和构建号（例如 `1.1.3+41`），并让 `app/lib/connections.dart` 的 `appVersion` 与版本名一致，否则自动更新不会接受安装包。版本标签必须为 `v<版本名>`，正式资产名为 `Ledgerlens-<版本名>.apk`。
+
+1. 将代码和标签推到公开仓库，等待该提交的 Android CI 测试与 ARM64 构建通过。
+2. 下载 CI 的 `Ledgerlens-build` 临时包，用与上一正式版相同的发布密钥签名，并用 `apksigner verify --print-certs` 核对签名证书指纹。
+3. 重新计算正式 APK 的 SHA-256、大小与版本号；发布 GitHub Release（非草稿、非预发布），上传正式命名且已签名的 APK，正文写更新记录。
+4. 在已安装上一正式版的设备上运行一次应用内检查、下载与系统安装。未开启自动检查的安装不会被静默改动；测试必须保留已有账本，不能覆盖用户数据。
+
+更新器只接受公开仓库 `heyeqi516-web/Ledgerlens-App` 的 `vMAJOR.MINOR.PATCH` 标签和 `Ledgerlens-<版本名>.apk`，包名必须为 `com.ledgerlens.app`，还必须验证更大版本名、更大构建号、SHA-256、文件大小与安装前后签名完全一致。任何一项不满足都不会触发安装。

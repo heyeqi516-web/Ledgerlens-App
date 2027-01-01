@@ -1,5 +1,7 @@
 part of 'services.dart';
 
+const projectReleaseRepo = 'heyeqi516-web/Ledgerlens-App';
+
 /// Only metadata crosses the native installer boundary, never an arbitrary URL.
 class LedgerApk {
   const LedgerApk({
@@ -20,12 +22,12 @@ class LedgerApk {
   static final _digest = RegExp(r'^[a-f0-9]{64}$');
 
   static LedgerApk? _checked(String repo, String tag, Object? asset) {
-    if (repo != 'Sierror0908/Ledger' ||
+    if (repo != projectReleaseRepo ||
         !_officialTag.hasMatch(tag) ||
         asset is! Json) {
       return null;
     }
-    final name = 'Ledger-${tag.substring(1)}.apk';
+    final name = 'Ledgerlens-${tag.substring(1)}.apk';
     final size = asset['size'];
     final hash = asset['sha256'];
     if (asset['name'] != name ||
@@ -42,7 +44,7 @@ class LedgerApk {
 
   static LedgerApk? _github(String repo, String tag, Object? assets) {
     if (assets is! List || !_officialTag.hasMatch(tag)) return null;
-    final name = 'Ledger-${tag.substring(1)}.apk';
+    final name = 'Ledgerlens-${tag.substring(1)}.apk';
     final url = 'https://github.com/$repo/releases/download/$tag/$name';
     LedgerApk? found;
     for (final asset in assets) {
@@ -160,7 +162,7 @@ String _releaseNotes(Object? value) {
   final markup = RegExp(r'<[^>]*>|[\x00-\x1F\x7f\u202A-\u202E\u2066-\u2069]');
   final text = RegExp(r'[\p{L}\p{N}]', unicode: true);
   final version = RegExp(
-    r'^(?:Ledger\s*)?v?\d+\.\d+\.\d+$',
+    r'^(?:Ledgerlens\s*)?v?\d+\.\d+\.\d+$',
     caseSensitive: false,
   );
   for (final raw in const LineSplitter().convert(body)) {

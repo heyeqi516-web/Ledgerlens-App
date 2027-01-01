@@ -40,7 +40,6 @@ class _UpdatePanelState extends State<_UpdatePanel> {
     'name': apk.name,
     'size': apk.size,
     'sha256': apk.sha256,
-    'mirror': false,
   };
 
   Future<void> download() async {
@@ -224,7 +223,7 @@ class _UpdatePanelState extends State<_UpdatePanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Ledger ${release.version}',
+                        'Ledgerlens ${release.version}',
                         style: type(
                           23,
                           color: context.text,
@@ -275,8 +274,8 @@ class _UpdatePanelState extends State<_UpdatePanel> {
                           failure != null
                               ? reason(en)
                               : en
-                              ? 'Allow Ledger to install apps, then return and tap Install again.'
-                              : '允许 Ledger 安装应用后，返回这里再点「安装」。',
+                              ? 'Allow Ledgerlens to install apps, then return and tap Install again.'
+                              : '允许 Ledgerlens 安装应用后，返回这里再点「安装」。',
                           style: type(
                             14,
                             height: 1.4,
@@ -321,35 +320,19 @@ class _UpdatePanelState extends State<_UpdatePanel> {
                 ],
               ),
             ),
-            if (direct || release.repo == projectRepo) ...[
+            if (direct) ...[
               const SizedBox(height: 5),
-              if (release.repo == projectRepo && !busy && !ready)
-                _ServiceRow(
-                  en ? 'China mirror' : '国内镜像',
-                  widget.owner.openUpdateMirror,
-                  key: const Key('update-mirror'),
-                  detail: en
-                      ? 'Lanzou · Copy code $_mirrorCode'
-                      : '蓝奏云 · 复制提取码 $_mirrorCode',
-                  chevron: false,
-                  trailing: Icon(
-                    Icons.open_in_new_rounded,
-                    size: 18,
-                    color: context.secondary,
-                  ),
+              _ServiceRow(
+                en ? 'GitHub release' : 'GitHub 发布页',
+                github,
+                key: const Key('update-github'),
+                chevron: false,
+                trailing: Icon(
+                  Icons.open_in_new_rounded,
+                  size: 18,
+                  color: context.secondary,
                 ),
-              if (direct)
-                _ServiceRow(
-                  en ? 'GitHub release' : 'GitHub 发布页',
-                  github,
-                  key: const Key('update-github'),
-                  chevron: false,
-                  trailing: Icon(
-                    Icons.open_in_new_rounded,
-                    size: 18,
-                    color: context.secondary,
-                  ),
-                ),
+              ),
             ],
             if (!busy) ...[
               const SizedBox(height: 6),

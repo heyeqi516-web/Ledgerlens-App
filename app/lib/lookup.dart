@@ -233,7 +233,7 @@ extension _Find on _OverviewState {
           '版本与来源',
           Icons.info_outline_rounded,
           aboutPage,
-          '关于 升级 更新 下载新版 国内镜像 蓝奏云 提取码 GitHub Release',
+          '关于 升级 更新 下载新版 自动更新 GitHub Release 发布页',
         ),
         item(
           '全部设置',

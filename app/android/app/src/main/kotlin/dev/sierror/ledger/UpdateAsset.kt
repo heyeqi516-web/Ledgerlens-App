@@ -14,12 +14,11 @@ internal class UpdateAsset private constructor(
     val version: String, val name: String, val size: Long, val sha256: String,
 ) {
     companion object {
-        private const val repo = "Sierror0908/Ledger"
+        private const val repo = "heyeqi516-web/Ledgerlens-App"
         private const val number = "(?:0|[1-9][0-9]{0,5})"
         private val release = Regex("$number\\.$number\\.$number")
         private val digest = Regex("[a-f0-9]{64}")
-        const val packageId = "dev.sierror.ledger.stable"
-        const val browserMirror = "https://sierror.lanzout.com/b0j25q14d"
+        const val packageId = "com.ledgerlens.app"
         private val githubAssets = setOf(
             "release-assets.githubusercontent.com",
             "objects.githubusercontent.com",
@@ -40,8 +39,7 @@ internal class UpdateAsset private constructor(
                 is Long -> bytes
                 else -> invalid()
             }
-            if ("mirror" in data && data["mirror"] != false) invalid()
-            if (name != "Ledger-$version.apk" || !digest.matches(hash) ||
+            if (name != "Ledgerlens-$version.apk" || !digest.matches(hash) ||
                 size !in 1_048_576L..268_435_456L) invalid()
             return UpdateAsset(version, name, size, hash)
         }

@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/book.dart';
-import 'package:ledger/main.dart' show Overview, device;
+import 'package:ledger/main.dart' show Overview, device, projectRepo;
 import 'package:ledger/services.dart';
 
 import 'bills_test.dart' show by;
@@ -110,7 +110,6 @@ void main() {
       final log = useSettings();
       await boot(t, classic: true, referenceSurface: true);
       final dynamic host = t.state(find.byType(Overview));
-      host.prefs['releaseRepo'] = 'demo/ledger';
       final fake = _FakeGet(
         (uri) async => {
           'tag_name': 'v9.2.1',
@@ -133,7 +132,7 @@ void main() {
         expect(host.prefs['updatesAuto'], isNot(true));
         expect(
           fake.requests.single.toString(),
-          'https://api.github.com/repos/demo/ledger/releases/latest',
+          'https://api.github.com/repos/$projectRepo/releases/latest',
         );
       }, createHttpClient: (_) => fake);
       expect(log, isNot(contains('openLink')));

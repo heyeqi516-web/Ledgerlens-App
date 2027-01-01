@@ -14,7 +14,7 @@ void main() {
   const tag = 'v9.9.9';
   const notes = '语音识别包可按需安装\n优化日历切换和账本恢复';
   final apk = LedgerApk(
-    name: 'Ledger-9.9.9.apk',
+    name: 'Ledgerlens-9.9.9.apk',
     size: 38 * 1024 * 1024,
     sha256: 'ab' * 32,
   );
@@ -78,62 +78,44 @@ void main() {
     await t.pumpAndSettle();
     await hit(t, by('action-版本与来源'));
     await hit(t, by('about-update'));
-    expect(find.text('Ledger $tag'), findsOneWidget);
+    expect(find.text('Ledgerlens $tag'), findsOneWidget);
     expect(find.text(notes), findsOneWidget);
     expect(calls, isEmpty);
     expect(clipboard, isEmpty);
   }
 
-  testWidgets(
-    'only tapping the official mirror copies its code and opens Lanzou',
-    (t) async {
-      await open(t, narrow: true);
-      expect(find.textContaining('38.0 MiB'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: by('update-mirror'),
-          matching: find.textContaining('5n00'),
-        ),
-        findsOneWidget,
-      );
-      await hit(t, by('update-mirror'));
-      expect(clipboard, ['5n00']);
-      expect(calls.single.method, 'source');
-      expect(calls.single.arguments, 'https://sierror.lanzout.com/b0j25q14d');
-      await hit(t, by('update-github'));
-      expect(clipboard, ['5n00']);
-      expect(
-        calls.last.arguments,
-        'https://github.com/$projectRepo/releases/tag/$tag',
-      );
-      await hit(t, by('update-skip'));
-      expect(by('update-sheet'), findsNothing);
-      expect(owner.prefs['releaseSkip'], '$projectRepo#$tag');
-      expect(owner.prefs['releaseLater'], isNull);
-      await hit(t, by('about-update'));
-      await hit(t, by('update-later'));
-      expect(by('update-sheet'), findsNothing);
-      expect(owner.prefs['releaseSkip'], isNull);
-      expect(owner.prefs['releaseLater']['key'], '$projectRepo#$tag');
-      expect(t.takeException(), isNull);
-    },
-  );
+  testWidgets('release links need a tap and skip or delay persist', (t) async {
+    await open(t, narrow: true);
+    expect(find.textContaining('38.0 MiB'), findsOneWidget);
+    await hit(t, by('update-github'));
+    expect(calls.single.method, 'source');
+    expect(clipboard, isEmpty);
+    expect(
+      calls.last.arguments,
+      'https://github.com/$projectRepo/releases/tag/$tag',
+    );
+    await hit(t, by('update-skip'));
+    expect(by('update-sheet'), findsNothing);
+    expect(owner.prefs['releaseSkip'], '$projectRepo#$tag');
+    expect(owner.prefs['releaseLater'], isNull);
+    await hit(t, by('about-update'));
+    await hit(t, by('update-later'));
+    expect(by('update-sheet'), findsNothing);
+    expect(owner.prefs['releaseSkip'], isNull);
+    expect(owner.prefs['releaseLater']['key'], '$projectRepo#$tag');
+    expect(t.takeException(), isNull);
+  });
 
-  for (final repo in [projectRepo, 'example/alternate']) {
-    testWidgets('no verified asset gives only external links for $repo', (
-      t,
-    ) async {
-      await open(t, repo: repo, asset: repo != projectRepo);
+  {
+    testWidgets('no verified asset gives only external links', (t) async {
+      await open(t, asset: false);
+      expect(by('update-mirror'), findsNothing);
       expect(by('update-download'), findsNothing);
       expect(by('update-install'), findsNothing);
-      expect(
-        by('update-mirror'),
-        repo == projectRepo ? findsOneWidget : findsNothing,
-      );
       await hit(t, by('update-github'));
       expect(
         calls.single.arguments,
-        'https://github.com/$repo/releases/tag/$tag',
+        'https://github.com/$projectRepo/releases/tag/$tag',
       );
       expect(clipboard, isEmpty);
       expect(t.takeException(), isNull);
@@ -153,7 +135,6 @@ void main() {
         'name': apk.name,
         'sha256': apk.sha256,
         'size': apk.size,
-        'mirror': false,
       });
       owner.updateProgress.value = .5;
       await t.pumpAndSettle();
@@ -164,7 +145,7 @@ void main() {
       expect(calls.single.method, 'updateDownload');
       install = () async => 'permission';
       await hit(t, by('update-install'));
-      expect(find.textContaining('允许 Ledger 安装应用'), findsOneWidget);
+      expect(find.textContaining('允许 Ledgerlens 安装应用'), findsOneWidget);
       expect(calls.last.arguments, calls.first.arguments);
       expect(calls.length, 2);
       install = () async => 'opened';

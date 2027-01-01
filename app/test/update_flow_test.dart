@@ -160,21 +160,25 @@ void main() {
     );
   });
 
-  testWidgets('offline choice suppresses checks, mirror remains accessible', (
-    t,
-  ) async {
-    prefs[Online.updates.key] = false;
-    prefs['releaseVersion'] = 'v9.2.0';
-    await start(t);
-    await resume(t);
-    expect(by('update-sheet'), findsNothing);
-    await hit(t, by('dock-search'));
-    await t.enterText(by('global-query'), '版本与来源');
-    await t.pumpAndSettle();
-    await hit(t, by('action-版本与来源'));
-    expect(by('about-update'), findsOneWidget);
-    await hit(t, by('about-mirror'));
-    expect(requests, isEmpty);
-    expect(calls.single, 'source https://sierror.lanzout.com/b0j25q14d');
-  });
+  testWidgets(
+    'offline choice suppresses checks, release page remains accessible',
+    (t) async {
+      prefs[Online.updates.key] = false;
+      prefs['releaseVersion'] = 'v9.2.0';
+      await start(t);
+      await resume(t);
+      expect(by('update-sheet'), findsNothing);
+      await hit(t, by('dock-search'));
+      await t.enterText(by('global-query'), '版本与来源');
+      await t.pumpAndSettle();
+      await hit(t, by('action-版本与来源'));
+      expect(by('about-update'), findsOneWidget);
+      await hit(t, by('about-release'));
+      expect(requests, isEmpty);
+      expect(
+        calls.single,
+        'source https://github.com/$projectRepo/releases/latest',
+      );
+    },
+  );
 }

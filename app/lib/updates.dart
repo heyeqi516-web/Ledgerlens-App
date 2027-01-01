@@ -1,8 +1,5 @@
 part of 'main.dart';
 
-const _updateMirror = 'https://sierror.lanzout.com/b0j25q14d';
-const _mirrorCode = '5n00';
-
 class _ReleaseSession {
   Timer? delay;
   bool presenting = false;
@@ -30,12 +27,9 @@ extension _ReleaseUpdates on _OverviewState {
   }
 
   LedgerRelease? get _pendingRelease {
-    final repo = prefs['releaseRepo'];
+    const repo = projectReleaseRepo;
     final tag = prefs['releaseVersion'];
-    if (repo is! String ||
-        !repositoryName(repo) ||
-        tag is! String ||
-        !newerVersion(tag, appVersion)) {
+    if (tag is! String || !newerVersion(tag, appVersion)) {
       return null;
     }
     final saved = prefs['releaseInfo'];
@@ -73,7 +67,7 @@ extension _ReleaseUpdates on _OverviewState {
   }
 
   void deferUpdate(LedgerRelease release, {required bool skip}) {
-    if (!mounted || release.repo != prefs['releaseRepo']) return;
+    if (!mounted || release.repo != projectReleaseRepo) return;
     if (skip) {
       prefs['releaseSkip'] = _identity(release);
       prefs.remove('releaseLater');
@@ -84,22 +78,10 @@ extension _ReleaseUpdates on _OverviewState {
     unawaited(persist(settingsOnly: true));
   }
 
-  Future<void> openUpdateMirror() async {
-    if (prefs['releaseRepo'] != projectRepo) return;
-    try {
-      await Clipboard.setData(const ClipboardData(text: _mirrorCode));
-    } catch (_) {
-      if (mounted) {
-        notice(context.english ? 'Code: $_mirrorCode' : '提取码 $_mirrorCode');
-      }
-    }
-    if (mounted) await sourcePage(_updateMirror);
-  }
-
   Future<void> _presentRelease(LedgerRelease release) async {
     if (!mounted ||
         _releaseSession.presenting ||
-        prefs['releaseRepo'] != release.repo ||
+        release.repo != projectReleaseRepo ||
         prefs['releaseVersion'] != release.version) {
       return;
     }
@@ -151,7 +133,7 @@ extension _ReleaseUpdates on _OverviewState {
     prefs['attempt.updates'] = online.clock().toIso8601String();
     try {
       final release = await online.latestRelease(repo, once: once);
-      if (mounted && prefs['releaseRepo'] == repo) {
+      if (mounted && repo == projectReleaseRepo) {
         prefs['success.updates'] = online.clock().toIso8601String();
         prefs['releaseVersion'] = release.version;
         if (newerVersion(release.version, appVersion)) {
@@ -163,20 +145,18 @@ extension _ReleaseUpdates on _OverviewState {
       return release;
     } finally {
       _releaseSession.requests.remove(repo);
-      if (mounted && prefs['releaseRepo'] == repo) {
+      if (mounted && repo == projectReleaseRepo) {
         unawaited(persist(settingsOnly: true));
       }
     }
   }
 
   Future<String> checkVersion({bool auto = false, BuildContext? origin}) async {
-    final repo = prefs['releaseRepo'];
-    if (repo is! String || !repositoryName(repo)) return '先设置 Ledger 的发布仓库';
+    const repo = projectReleaseRepo;
     final en = !auto && context.english;
     final once = !auto && !_automaticUpdates;
     bool current() =>
         mounted &&
-        prefs['releaseRepo'] == repo &&
         (origin == null ||
             origin.mounted && ModalRoute.isCurrentOf(origin) == true);
     if (once &&
@@ -208,10 +188,9 @@ extension _ReleaseUpdates on _OverviewState {
     } on ServiceCancelled {
       return '';
     } catch (_) {
-      if (repo == projectRepo) {
-        return en ? 'Check failed. Try the mirror below.' : '检查失败，可用下方国内镜像';
-      }
-      return en ? 'Check your connection and repository' : '请检查网络或仓库地址';
+      return en
+          ? 'Update check failed. Check your connection.'
+          : '检查更新失败，请检查网络';
     }
   }
 }

@@ -714,7 +714,7 @@ void main() {
   );
 
   testWidgets(
-    'review preserves earlier manual checks, Wi-Fi settings and repository choice',
+    'review preserves earlier manual checks and Wi-Fi settings and retires a stale repository',
     (t) async {
       final prefs = <String, dynamic>{
         'summaryFirst': true,
@@ -741,7 +741,7 @@ void main() {
       await hit(t, by('net-icons'));
       expect(prefs[Online.updates.key], true);
       expect(prefs['updatesAuto'], false);
-      expect(prefs['releaseRepo'], 'example/alternate');
+      expect(prefs['releaseRepo'], projectReleaseRepo);
       expect(prefs['autoBrand'], true);
       expect(prefs['brandWifi'], false);
       expect(prefs['ratesAuto'], true);

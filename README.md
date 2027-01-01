@@ -1,12 +1,22 @@
 # Ledgerlens
 
-个人定制版，基于 [Sierror0908/Ledger 1.0.1](https://github.com/Sierror0908/Ledger/tree/b4f271b)，保留 AGPL-3.0-only 及原项目声明。以下原版下载链接指向上游，不能用于更新定制版。
+个人定制版，基于 [Sierror0908/Ledger 1.0.1](https://github.com/Sierror0908/Ledger/tree/b4f271b)，保留 AGPL-3.0-only 及原项目声明。
+
+[下载最新版 APK](https://github.com/heyeqi516-web/Ledgerlens-App/releases/latest) · [更新记录](CHANGELOG.md) · [隐私说明](PRIVACY.md) · [问题反馈](https://github.com/heyeqi516-web/Ledgerlens-App/issues)
+
+应用 ID 为 `com.ledgerlens.app`，与原版并存。迁移请从原版导出完整备份，在空白新版中预览恢复，核对账户、收支、订阅及提醒后再切换。避免两个应用同时开启支付通知和提醒。
+
+自动更新只读取本仓库的公开 GitHub Releases，不需要登录或填写访问令牌。下载前核对公开安装包的包名、版本、大小和 SHA-256，安装 APK 前再次核对应用签名；最后由 Android 系统确认安装。正式版由本机发布密钥签名，CI 的临时调试签名包不能用于覆盖正式版。**从 Build 40 升级到 1.1.3 需手动安装一次**，之后可在应用内更新。
+
+## Ledgerlens 功能
 
 首页点击周期图标进入周期账单。经典布局顶部显示月均、年度估算和自动记账开关，右上角加号选择服务或自定义。点账单查看票据，确认扣款、暂停或取消。仅个人账本开启全局与单项自动记账后生效。清单下方按原币种列出从今天起 30 天内的预计支出，排除已记、暂停、借款分期及转账。预计金额不会写入流水。
 
-应用 ID 为 com.ledgerlens.app，与原版并存。迁移请从原版导出完整备份，在空白新版中预览恢复，核对账户、收支、订阅及提醒后再切换。避免两个应用同时开启支付通知和提醒。发布密钥保存在本机，CI 的临时签名包不能用于持续更新。
+设置里的「消息通知」集中管理到期提醒和支付通知：可设提前时间、自动记账成功/失败通知与合并方式、通知岛/超级岛样式和免打扰时间，也能检查通知权限、精确闹钟、振动、电池限制并重新安排全部提醒。
 
 ## 上游说明
+
+以下徽章和下载链接属于上游原版 Ledger，只用于了解或安装原版；Ledgerlens 的安装包和更新不在上游发布页。
 
 <p align="center">
   <img src="docs/images/ledger.svg" width="76" alt="">

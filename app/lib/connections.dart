@@ -2,9 +2,9 @@ part of 'main.dart';
 
 const appVersion = String.fromEnvironment(
   'LEDGER_VERSION',
-  defaultValue: '1.1.2',
+  defaultValue: '1.1.3',
 );
-const projectRepo = 'Sierror0908/Ledger';
+const projectRepo = projectReleaseRepo;
 const projectSource = bool.hasEnvironment('LEDGER_VERSION')
     ? 'https://github.com/$projectRepo'
     : 'https://github.com/$projectRepo/tree/v$appVersion';
@@ -377,7 +377,8 @@ extension _Connect on _OverviewState {
           b.options['postDue'] == true &&
           dayOffset(DateTime.now()) == 0 &&
           b.plans.values.any((p) => p.auto && p.settleCny)) {
-        if(identical(b,book)) _autoBills(parseDate(b.options['autoFrom'] ?? '') ?? 0);
+        if (identical(b, book))
+          _autoBills(parseDate(b.options['autoFrom'] ?? '') ?? 0);
       }
       return '已更新 $n 项${b.rates.entries.any((e) => e.value.manual && coinIds.containsKey(e.key) == (s == Online.coins)) ? '，保留手动报价' : ''}';
     } on ServiceCancelled {

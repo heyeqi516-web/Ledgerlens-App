@@ -108,25 +108,6 @@ extension _ClassicConnections on _OverviewState {
         ),
     ];
   });
-
-  Future<bool> _releaseSettings() async {
-    final path = prefs['releaseRepo'] as String? ?? '';
-    final next = await input(
-      'Ledger 的发布仓库',
-      initial: path,
-      hint: '所有者/仓库名',
-      note: '仅支持 GitHub 公开仓库，留空关闭检查。',
-      max: 140,
-      check: (s) => s.isEmpty || repositoryName(s) ? null : '请输入 所有者/仓库名',
-    );
-    if (!mounted || next == null) return false;
-    if (next != path) {
-      online.setAllowed(Online.updates, false);
-      _resetReleaseState();
-      setPreference('releaseRepo', next);
-    }
-    return repositoryName(next);
-  }
 }
 
 extension _ClassicAbout on _OverviewState {
@@ -134,41 +115,20 @@ extension _ClassicAbout on _OverviewState {
     String result = '';
     bool busy = false;
     await preferenceScreen('关于', (ctx, refresh) {
-      final repo = prefs['releaseRepo'] as String? ?? '';
-      final configured = repositoryName(repo);
+      const repo = projectReleaseRepo;
       final pending = _pendingRelease;
       final lastCheck = DateTime.tryParse('${prefs['success.updates']}')
           ?.toLocal();
       String status() {
         if (result.isNotEmpty) return result;
-        if (!configured) {
-          return ctx.english
-              ? 'Select a GitHub repository'
-              : '请先设置 GitHub 发布仓库';
-        }
         if (lastCheck == null) return '';
         final time =
             '${two(lastCheck.month)}/${two(lastCheck.day)} ${two(lastCheck.hour)}:${two(lastCheck.minute)}';
         return ctx.english ? 'Last checked $time' : '上次检查 $time';
       }
 
-      Future<void> configure() async {
-        if (busy) return;
-        await _releaseSettings();
-        if (ctx.mounted) {
-          result = '';
-          refresh();
-        }
-      }
-
       Future<void> versionCheck() async {
         if (busy) return;
-        if (!configured) {
-          final ready = await _releaseSettings();
-          if (!ctx.mounted) return;
-          refresh();
-          if (!ready) return;
-        }
         busy = true;
         refresh();
         try {
@@ -186,10 +146,10 @@ extension _ClassicAbout on _OverviewState {
       return [
         _Section([
           _ServiceRow(
-            studio ? 'Ledger G $appVersion' : 'Ledger $appVersion',
+            studio ? 'Ledger G $appVersion' : 'Ledgerlens $appVersion',
             () => showLicensePage(
               context: ctx,
-              applicationName: studio ? 'Ledger G' : 'Ledger',
+              applicationName: studio ? 'Ledger G' : 'Ledgerlens',
               applicationVersion: appVersion,
             ),
             value: '开源许可',
@@ -213,26 +173,15 @@ extension _ClassicAbout on _OverviewState {
               icon: Icons.system_update_rounded,
               value: pending.version,
             ),
-          if (configured)
-            _ServiceRow(
-              '查看发布页',
-              () => sourcePage(
-                pending?.url ?? 'https://github.com/$repo/releases/latest',
-              ),
-              key: const Key('about-release'),
-              icon: Icons.open_in_new_rounded,
-              value: 'GitHub',
+          _ServiceRow(
+            '查看发布页',
+            () => sourcePage(
+              pending?.url ?? 'https://github.com/$repo/releases/latest',
             ),
-          if (repo == projectRepo)
-            _ServiceRow(
-              '国内镜像',
-              openUpdateMirror,
-              key: const Key('about-mirror'),
-              icon: Icons.cloud_outlined,
-              detail: ctx.english
-                  ? 'Lanzou · Copy code $_mirrorCode'
-                  : '蓝奏云 · 复制提取码 $_mirrorCode',
-            ),
+            key: const Key('about-release'),
+            icon: Icons.open_in_new_rounded,
+            value: 'GitHub',
+          ),
         ]),
         _Section([
           _ServiceRow(
@@ -241,12 +190,6 @@ extension _ClassicAbout on _OverviewState {
             key: const Key('about-source'),
             icon: Icons.open_in_new_rounded,
             value: 'AGPL-3.0',
-          ),
-          _ServiceRow(
-            'GitHub 发布仓库',
-            configure,
-            icon: Icons.code_rounded,
-            value: configured ? repo : '未设置',
           ),
           const SizedBox(height: 12),
           note('商标归原权利人所有，软件不提供担保。'),

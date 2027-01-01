@@ -5,13 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/services.dart';
 
 typedef _Data = Map<String, dynamic>;
-const _repo = 'Sierror0908/Ledger';
+const _repo = 'heyeqi516-web/Ledgerlens-App';
 const _page = 'https://github.com/$_repo/releases/tag/v1.1.2';
 const _mib = 1024 * 1024;
 final _sha = '12ab' * 16;
 
 _Data _asset({String repo = _repo, String tag = 'v1.1.2'}) {
-  final name = 'Ledger-${tag.replaceFirst('v', '')}.apk';
+  final name = 'Ledgerlens-${tag.replaceFirst('v', '')}.apk';
   return {
     'name': name,
     'size': 44 * _mib,
@@ -130,7 +130,7 @@ Ledger-1.1.2.apk
         ],
       });
       expect(release.apk!.toJson(), {
-        'name': 'Ledger-1.1.2.apk',
+        'name': 'Ledgerlens-1.1.2.apk',
         'size': size,
         'sha256': _sha,
       });
@@ -143,6 +143,7 @@ Ledger-1.1.2.apk
       [_asset(), _asset()],
       for (final changes in <_Data>[
         {'name': 'Ledger-1.1.2.apk.zip'},
+        {'name': 'Ledger-1.1.2.apk'},
         {'state': 'new'},
         for (final size in [
           null,
@@ -185,9 +186,9 @@ Ledger-1.1.2.apk
         isNull,
       );
     }
-    const fork = 'other/Ledger';
+    const fork = 'Sierror0908/Ledger';
     final clone = await _read({
-      'assets': [_asset(repo: fork)],
+      'assets': [_asset(repo: fork, tag: 'v1.1.2')],
     }, repo: fork);
     expect(clone.apk, isNull);
     expect(clone.url, 'https://github.com/$fork/releases/tag/v1.1.2');
