@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/ledger.svg" width="76" alt="Ledgerlens">
+</p>
+
 # Ledgerlens
 
 个人定制版，基于 [Sierror0908/Ledger 1.0.1](https://github.com/Sierror0908/Ledger/tree/b4f271b)，保留 AGPL-3.0-only 及原项目声明。
