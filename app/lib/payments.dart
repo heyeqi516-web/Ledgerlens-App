@@ -98,8 +98,9 @@ extension _PaymentActions on _OverviewState {
       }
       if (consumed.isNotEmpty) {
         if (!await _saveReceipts(original, scope, consumed)) {
-          if (mounted && identical(book, original) && diskIssue)
+          if (mounted && identical(book, original) && diskIssue) {
             await _postMessage('failure');
+          }
           return;
         }
       }
