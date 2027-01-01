@@ -323,10 +323,10 @@ internal object BillAlarms {
             val locked = AppGate.enabled(context)
             val live = NoticeCenter.on(context,"island") && (test ||
                 (key != null && NoticeCenter.on(context,if (p.getStringSet("_credit",null).orEmpty().contains(key)) "creditIsland" else "billIsland")) ||
-                (posted && route!="review" && NoticeCenter.on(context,"autoIsland")))
+                (posted && (route.startsWith("view:") || route=="ledger") && NoticeCenter.on(context,"autoIsland")))
             val timeout = when {
                 test -> 120000L
-                posted && route!="review" -> p.getInt("duration",8)*1000L
+                posted && route.startsWith("view:") || posted && route=="ledger" -> p.getInt("duration",8)*1000L
                 until>0 -> maxOf(1000L,until-System.currentTimeMillis())
                 else -> 86400000L
             }

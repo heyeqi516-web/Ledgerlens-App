@@ -71,26 +71,26 @@ internal object NoticeCenter {
         val json=saved.getString("_rules",null) ?: return saved.getStringSet("_early",null).orEmpty()
         val rules=org.json.JSONArray(json)
         val now=Calendar.getInstance()
-        val today=java.time.LocalDate.of(now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH))
+        val today=Math.floorDiv(System.currentTimeMillis()+now.timeZone.getOffset(System.currentTimeMillis()),86400000L)
         val result=mutableSetOf<String>()
         for(i in 0 until rules.length()) {
             val r=rules.getJSONObject(i)
             val anchor=r.getInt("anchor")
             val bits=java.util.BitSet.valueOf(android.util.Base64.decode(r.getString("bits"),android.util.Base64.NO_WRAP))
-            val first=maxOf(0,(today.toEpochDay()-anchor-2).toInt())
+            val first=maxOf(0,(today-anchor-2).toInt())
             val n=bits.nextSetBit(first)
             if(n<0) continue
             // Only the next occurrence is needed. Each alarm wake replenishes it.
             var index=n
             while(index>=0) {
-                val day=java.time.LocalDate.ofEpochDay(anchor.toLong()+index)
+                val day=java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis=(anchor.toLong()+index)*86400000L }
                 val time=r.getString("time").split(":")
                 val cal=Calendar.getInstance().apply {
-                    clear();set(day.year,day.monthValue-1,day.dayOfMonth,time[0].toInt(),time[1].toInt(),0)
+                    clear();set(day.get(Calendar.YEAR),day.get(Calendar.MONTH),day.get(Calendar.DAY_OF_MONTH),time[0].toInt(),time[1].toInt(),0)
                 }
                 val at=cal.timeInMillis
                 if(at>=System.currentTimeMillis()-60000L) {
-                    result.add("$at|"+r.getString("id")+"@"+day.toString())
+                    result.add("$at|"+r.getString("id")+"@"+String.format(java.util.Locale.US,"%04d-%02d-%02d",day.get(Calendar.YEAR),day.get(Calendar.MONTH)+1,day.get(Calendar.DAY_OF_MONTH)))
                     break
                 }
                 index=bits.nextSetBit(index+1)
