@@ -38,7 +38,7 @@ void main() {
                 'granted': true,
                 'rows': jsonEncode([
                   {
-                    'id': 'payment-test',
+                    'id': '0123456789abcdef0123456789abcdef',
                     'source': 'wx',
                     'time': DateTime.now().millisecondsSinceEpoch,
                     'name': '早餐店',
@@ -73,7 +73,7 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(bridge, null));
         await paymentWorker();
         expect(done, isTrue);
-        expect(consumed, automatic ? ['payment-test'] : isEmpty);
+        expect(consumed, automatic ? ['0123456789abcdef0123456789abcdef'] : isEmpty);
         final saved = await personal(dir, clock: DateTime.now);
         expect(
           saved.book.records.values.where((e) => e.title == '早餐店').length,
