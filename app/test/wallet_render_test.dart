@@ -856,13 +856,11 @@ void main() {
       expect(_preview(2), findsNothing);
       expect(owner.unveiled, isEmpty);
       expect(owner.account, card.id);
-      await _show(t, 2);
       await t.longPress(_peel(card));
       await t.pumpAndSettle();
       expect(owner.unveiled, isEmpty);
       expect(find.text('校正余额'), findsNothing);
       expect(owner.account, card.id);
-      await _show(t, 2);
       final manage = _inside(_wallet, find.byKey(const Key('wallet-manage')));
       expect(manage.hitTestable(), findsOneWidget);
       await t.tap(manage);

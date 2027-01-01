@@ -227,7 +227,7 @@ void main() {
       expect(find.text('每周起始日').hitTestable(), findsOneWidget);
       expect((b.budget, b.weekBudget, b.weekStart, b.statementDay), budgets);
       await back(t);
-      await _press(t, find.text('账单提醒'));
+      await _press(t, find.text('消息通知'));
       final clock = _key('reminder-time');
       final oldTime = find.descendant(of: clock, matching: find.text('09:00'));
       expect(oldTime, findsOneWidget);
@@ -237,8 +237,8 @@ void main() {
       await back(t);
       expect(oldTime, findsOneWidget);
       await back(t);
-      expect(find.text('账单提醒').hitTestable(), findsOneWidget);
-      await _press(t, find.text('账单提醒'));
+      expect(find.text('消息通知').hitTestable(), findsOneWidget);
+      await _press(t, find.text('消息通知'));
       expect(oldTime, findsOneWidget);
     },
   );
