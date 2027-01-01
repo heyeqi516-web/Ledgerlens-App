@@ -486,7 +486,7 @@ void main() {
           'minute',
           'anchor',
           'days',
-          'early',
+          'earlyRules',
           'creditKeys',
           'targets',
         ]),
@@ -494,6 +494,13 @@ void main() {
       expect(configs.last['enabled'], isTrue);
       expect(configs.last['minute'], 432);
       expect(base64Decode(configs.last['days']), [8]);
+      final rules=configs.last['earlyRules'] as List;
+      expect(rules,hasLength(1));
+      final rule=rules.single as Map;
+      expect(rule.keys,unorderedEquals(['id','time','anchor','bits']));
+      final bitmap=base64Decode(rule['bits'] as String);
+      expect(bitmap[0] & (1<<6),isNonZero);
+      expect(rule.containsKey('title'),isFalse);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       await openReminders(t);
@@ -518,6 +525,13 @@ void main() {
       library.demo = false;
       await mount();
       expect(base64Decode(configs.last['days']), [8]);
+      final rules=configs.last['earlyRules'] as List;
+      expect(rules,hasLength(1));
+      final rule=rules.single as Map;
+      expect(rule.keys,unorderedEquals(['id','time','anchor','bits']));
+      final bitmap=base64Decode(rule['bits'] as String);
+      expect(bitmap[0] & (1<<6),isNonZero);
+      expect(rule.containsKey('title'),isFalse);
       expect(library.personal.records, isEmpty);
       await t.pumpWidget(const SizedBox.shrink());
       await t.pumpAndSettle();

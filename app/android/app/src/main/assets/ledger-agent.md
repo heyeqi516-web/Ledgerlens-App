@@ -1,6 +1,6 @@
 # Ledgerlens 电脑连接
 
-Ledgerlens 1.1.3 · AGPL-3.0-only · https://github.com/heyeqi516-web/Ledgerlens-App/tree/v1.1.3
+Ledgerlens 1.1.5 · AGPL-3.0-only · https://github.com/heyeqi516-web/Ledgerlens-App/tree/v1.1.5
 
 仅响应用户本次请求。保留原命令的 HTTPS 地址、固定公钥、禁止代理和临时授权头，不跟随重定向。Windows 用 curl.exe。把 --json "{}" 换为 --json "@-"，通过标准输入传 UTF-8 JSON。每次请求独立连接。不要展示或保存请求头、连接令牌和原始账本。
 
