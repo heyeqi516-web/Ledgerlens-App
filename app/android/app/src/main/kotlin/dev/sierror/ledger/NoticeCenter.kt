@@ -82,6 +82,7 @@ internal object NoticeCenter {
             if(n<0) continue
             // Only the next occurrence is needed. Each alarm wake replenishes it.
             var index=n
+            var found=0
             while(index>=0) {
                 val day=java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis=(anchor.toLong()+index)*86400000L }
                 val time=r.getString("time").split(":")
@@ -91,7 +92,8 @@ internal object NoticeCenter {
                 val at=cal.timeInMillis
                 if(at>=System.currentTimeMillis()-60000L) {
                     result.add("$at|"+r.getString("id")+"@"+String.format(java.util.Locale.US,"%04d-%02d-%02d",day.get(Calendar.YEAR),day.get(Calendar.MONTH)+1,day.get(Calendar.DAY_OF_MONTH)))
-                    break
+                    found++
+                    if(found==2) break
                 }
                 index=bits.nextSetBit(index+1)
             }
