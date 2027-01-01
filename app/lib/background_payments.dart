@@ -72,17 +72,18 @@ Future<void> paymentWorker() async {
       await bridge.invokeMethod<void>('notice', {
         'kind': 'success',
         'id': e.id,
-        if(lib.preferences['hidden']!=true) 'merchant': e.title,
-        if(lib.preferences['hidden']!=true) 'amount': e.amount(false),
+        if (lib.preferences['hidden'] != true) 'merchant': e.title,
+        if (lib.preferences['hidden'] != true) 'amount': e.amount(false),
         'platform': '自动记账',
-        if(lib.preferences['hidden']!=true) 'category': e.subtype,
+        if (lib.preferences['hidden'] != true) 'category': e.subtype,
       });
     }
-    if (review)
+    if (review) {
       await bridge.invokeMethod<void>('notice', {
         'kind': duplicate ? 'duplicate' : 'review',
         'fingerprint': 'pending',
       });
+    }
   } catch (_) {
     await bridge.invokeMethod<void>('notice', {
       'kind': 'review',
